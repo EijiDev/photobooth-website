@@ -2,6 +2,8 @@ import { useEffect, useState, type ReactNode } from "react";
 import { HeartHandshake, LoaderCircle } from "lucide-react";
 import { cameraConstraints } from "../../hooks/useCamera";
 import type { BoothConfig } from "../../booth/types";
+import type { RestoredSession } from "../../booth/persist";
+import { rememberedRoomCode } from "../../duo/protocol";
 import { boothPalette } from "../../booth/ui";
 import { useDuoSession } from "../../duo/useDuoSession";
 import Logo from "../layout/Logo";
@@ -63,8 +65,14 @@ function Actions({ p, onHome }: { p: Palette; onHome: () => void }) {
 }
 
 /** Host side: the normal booth plus a live connection waiting for the friend. */
-export function DuoHostBooth({ config, onBack, ...rest }: CommonProps & { config: BoothConfig; onBack: () => void }) {
-  const duo = useDuoSession("host");
+export function DuoHostBooth({
+  config,
+  onBack,
+  ...rest
+}: CommonProps & { config: BoothConfig; onBack: () => void; persistKey?: string; restored?: RestoredSession | null }) {
+  // Same room after a refresh → the friend's link keeps working and they reconnect.
+  const [room] = useState(rememberedRoomCode);
+  const duo = useDuoSession("host", room);
   return <BoothPage {...rest} config={config} onBack={onBack} duo={duo} />;
 }
 

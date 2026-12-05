@@ -60,6 +60,30 @@ export function makeRoomCode(): string {
   return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join("");
 }
 
+const ROOM_KEY = "pose-and-repeat.duo-room";
+
+/** The host's room code, kept across a refresh so the friend's link keeps working. */
+export function rememberedRoomCode(): string {
+  try {
+    const saved = sessionStorage.getItem(ROOM_KEY);
+    if (saved && /^[a-z0-9]{6}$/.test(saved)) return saved;
+    const fresh = makeRoomCode();
+    sessionStorage.setItem(ROOM_KEY, fresh);
+    return fresh;
+  } catch {
+    return makeRoomCode();
+  }
+}
+
+/** Forget the room (leaving the booth / starting a new one). */
+export function forgetRoomCode() {
+  try {
+    sessionStorage.removeItem(ROOM_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+
 export function inviteLink(code: string): string {
   return `${window.location.origin}${window.location.pathname}?join=${code}`;
 }

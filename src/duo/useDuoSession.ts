@@ -161,6 +161,9 @@ export function useDuoSession(role: DuoRole, joinCode?: string): DuoSession {
   const peerRef = useRef<Peer | null>(null);
   const connRef = useRef<DataConnection | null>(null);
   const callRef = useRef<MediaConnection | null>(null);
+  /** Guest: try to get back to the host after the connection drops (e.g. host refreshed). */
+  const reconnect = useRef<() => void>(() => {});
+  const reconnectTries = useRef(0);
   const pendingAnswer = useRef<MediaConnection | null>(null);
   const localStream = useRef<MediaStream | null>(null);
   const listeners = useRef(new Set<(msg: DuoMessage) => void>());
@@ -280,6 +283,7 @@ export function useDuoSession(role: DuoRole, joinCode?: string): DuoSession {
         }
       });
       conn.on("open", () => {
+        reconnectTries.current = 0;
         setStatus("connected");
         setError(null);
         emit({ type: "__connected" });
@@ -318,8 +322,9 @@ export function useDuoSession(role: DuoRole, joinCode?: string): DuoSession {
         callRef.current?.close();
         callRef.current = null;
         setRemoteStream(null);
-        setStatus(role === "host" ? "waiting" : "disconnected");
+        setStatus(role === "host" ? "waiting" : "connecting");
         emit({ type: "__closed" });
+        if (role === "guest") reconnect.current();
       });
       conn.on("error", () => {});
     },
@@ -350,18 +355,48 @@ export function useDuoSession(role: DuoRole, joinCode?: string): DuoSession {
     let peer: Peer | null = null;
     // Start on the next tick: React's dev double-mount cancels this before a
     // duplicate room is registered on the matchmaker.
+    let ice: RTCIceServer[] = [];
+    let attempt = 0;
+    const createPeer = () => {
+      if (destroyed) return;
+      const options = { debug: 0 as const, config: { iceServers: ice } };
+      peer = role === "host" ? new Peer(hostId, options) : new Peer(options);
+      setup(peer);
+    };
     const start = setTimeout(() => {
       if (destroyed) return;
       loadIceServers().then((iceServers) => {
-        if (destroyed) return;
-        const options = { debug: 0 as const, config: { iceServers } };
-        peer = role === "host" ? new Peer(hostId, options) : new Peer(options);
-        setup(peer);
+        ice = iceServers;
+        createPeer();
       });
     }, 30);
 
     const setup = (peer: Peer) => {
       peerRef.current = peer;
+
+      if (role === "guest") {
+        // Every 3s for up to 2 minutes: the host may be refreshing their page.
+        reconnect.current = () => {
+          if (destroyed || peer.destroyed || connRef.current?.open) return;
+          if (reconnectTries.current >= 40) {
+            setStatus("disconnected");
+            return;
+          }
+          reconnectTries.current++;
+          setTimeout(() => {
+            if (destroyed || peer.destroyed || connRef.current?.open) return;
+            const attempt = peer.connect(hostId, { reliable: true, serialization: "binary" });
+            attachConn(attempt);
+            setTimeout(() => {
+              if (!attempt.open && connRef.current === attempt) {
+                connRef.current = null;
+                attempt.close();
+                reconnect.current();
+              }
+            }, 8000);
+          }, 3000);
+        };
+      }
 
       peer.on("open", () => {
         if (role === "host")
@@ -397,6 +432,20 @@ export function useDuoSession(role: DuoRole, joinCode?: string): DuoSession {
       });
       peer.on("error", (err) => {
         const type = (err as { type?: string }).type;
+        // Guest reconnecting while the host is still coming back: keep trying quietly.
+        if (role === "guest" && type === "peer-unavailable" && reconnectTries.current > 0) {
+          connRef.current = null;
+          reconnect.current();
+          return;
+        }
+        // After a refresh the host re-uses its room code; the matchmaker may still hold
+        // the old page's registration for a few seconds — retry instead of failing.
+        if (role === "host" && type === "unavailable-id" && attempt < 8) {
+          attempt++;
+          peer.destroy();
+          setTimeout(createPeer, 1500);
+          return;
+        }
         if (
           type === "network" ||
           type === "server-error" ||

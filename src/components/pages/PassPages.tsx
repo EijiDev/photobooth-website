@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { Camera, LoaderCircle, Lock, UserRound } from "lucide-react";
 import type { BoothConfig } from "../../booth/types";
+import type { RestoredSession } from "../../booth/persist";
+import RestoreSession from "./RestoreSession";
 import { getFrame, normalizeCount } from "../../booth/config/frames";
 import { boothPalette } from "../../booth/ui";
 import { combineSideBySide } from "../../duo/protocol";
@@ -24,7 +26,11 @@ interface CommonProps {
 }
 
 /** Person A: the normal booth; after shooting, their halves are uploaded and a link is made. */
-export function PassFirstBooth({ config, onBack, ...rest }: CommonProps & { config: BoothConfig; onBack: () => void }) {
+export function PassFirstBooth({
+  config,
+  onBack,
+  ...rest
+}: CommonProps & { config: BoothConfig; onBack: () => void; persistKey?: string; restored?: RestoredSession | null }) {
   return (
     <BoothPage
       {...rest}
@@ -57,7 +63,23 @@ export function FinishPage({ id, dark, onToggleDark, onHome }: CommonProps & { i
   const [load, setLoad] = useState<Load>(() =>
     secrets ? { kind: "loading" } : { kind: "error", message: errorText(new PassError("incomplete-link")) },
   );
-  const [started, setStarted] = useState(false);
+  // "Start my photos" is remembered (this tab), so a refresh mid-shoot goes straight back to the booth.
+  const startedKey = `pose-and-repeat.finish-started.${id}`;
+  const [started, setStartedState] = useState(() => {
+    try {
+      return sessionStorage.getItem(startedKey) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const setStarted = (v: boolean) => {
+    setStartedState(v);
+    try {
+      sessionStorage.setItem(startedKey, v ? "1" : "0");
+    } catch {
+      /* ignore */
+    }
+  };
 
   useEffect(() => {
     if (!secrets) return;
@@ -100,10 +122,16 @@ export function FinishPage({ id, dark, onToggleDark, onHome }: CommonProps & { i
   }
 
   if (data && started) {
+    // Person B's photos are saved on this device too, so a refresh mid-way doesn't lose them.
+    const key = `finish:${id}`;
     return (
+      <RestoreSession storageKey={key}>
+        {(restored) => (
       <BoothPage
         {...common}
         config={data.config}
+        persistKey={key}
+        restored={restored}
         pass={{
           role: "second",
           partner: data.a,
@@ -112,6 +140,8 @@ export function FinishPage({ id, dark, onToggleDark, onHome }: CommonProps & { i
         }}
         initialLook={{ filterId: data.filterId, intensity: data.intensity }}
       />
+        )}
+      </RestoreSession>
     );
   }
 

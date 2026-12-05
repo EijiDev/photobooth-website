@@ -52,6 +52,7 @@ import SavePreview from "../booth/SavePreview";
 import DuoInvite from "../booth/DuoInvite";
 import PassSend from "../booth/PassSend";
 import { cropHalf, halfAspect, PassError, type PassMode } from "../../pass/client";
+import { clearSession, saveSession, type RestoredSession } from "../../booth/persist";
 import type { DuoSession } from "../../duo/useDuoSession";
 import { combineSideBySide, decodeFrame, encodeFrame, grabVideoFrame, type DuoMessage } from "../../duo/protocol";
 
@@ -71,6 +72,10 @@ interface BoothPageProps {
   initialShots?: HTMLCanvasElement[];
   /** Filter to start with (take turns: the first person's pick). */
   initialLook?: { filterId: string; intensity: number };
+  /** Save the session on this device under this key, so a refresh doesn't lose it. */
+  persistKey?: string;
+  /** Session restored after a refresh. */
+  restored?: RestoredSession | null;
 }
 
 /** Countdown options in seconds. 0 = no timer: every tap captures instantly. */
@@ -108,6 +113,8 @@ export default function BoothPage({
   pass,
   initialShots,
   initialLook,
+  persistKey,
+  restored,
 }: BoothPageProps) {
   const isFirst = pass?.role === "first";
   const isSecond = pass?.role === "second";
@@ -124,7 +131,9 @@ export default function BoothPage({
   const [sessionDate] = useState(() => new Date());
   const dateText = formatDateStamp(sessionDate);
 
-  const [phase, setPhase] = useState<"shoot" | "edit">(() => duo?.hello?.phase ?? (isDone ? "edit" : "shoot"));
+  const [phase, setPhase] = useState<"shoot" | "edit">(
+    () => restored?.phase ?? duo?.hello?.phase ?? (isDone ? "edit" : "shoot"),
+  );
   const [facing, setFacing] = useState<Facing>("user");
   const [timer, setTimerState] = useState(loadTimer);
   const setTimer = (t: number) => {
@@ -136,8 +145,10 @@ export default function BoothPage({
     }
   };
   const instant = timer === 0;
-  const [retakeIndex, setRetakeIndex] = useState<number | null>(() => duo?.hello?.retakeIndex ?? null);
-  const [design, setDesign] = useState<Design>(() => ({
+  const [retakeIndex, setRetakeIndex] = useState<number | null>(
+    () => restored?.retakeIndex ?? duo?.hello?.retakeIndex ?? null,
+  );
+  const [design, setDesign] = useState<Design>(() => restored?.design ?? {
     frameId: frame.id,
     count,
     themeId: frame.lockedTheme ?? config.themeId,
@@ -147,8 +158,8 @@ export default function BoothPage({
     captionFontId: frame.defaultFont ?? "bold-sans",
     footer: "",
     dateStamp: false,
-  }));
-  const [stickers, setStickers] = useState<PlacedSticker[]>([]);
+  });
+  const [stickers, setStickers] = useState<PlacedSticker[]>(() => restored?.stickers ?? []);
   const [selectedSticker, setSelectedSticker] = useState<string | null>(null);
   const [liveThumb, setLiveThumb] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -195,7 +206,10 @@ export default function BoothPage({
     [duo, captureLocal, layout],
   );
   /* ── take turns, person B: join the friend's saved half with my live capture ── */
-  const myHalves = useRef(new Map<number, HTMLCanvasElement>());
+  const [restoredHalves] = useState(
+    () => new Map((restored?.ownShots ?? []).flatMap((c, i) => (c ? [[i, c] as const] : []))),
+  );
+  const myHalves = useRef(restoredHalves);
   const partner = pass?.role === "second" ? pass.partner : null;
   const captureSecond = useCallback(
     (index: number) => {
@@ -212,7 +226,7 @@ export default function BoothPage({
   const session = useBoothSession(
     totalShots,
     isHost ? captureDuo : isSecond ? captureSecond : camera.capture,
-    initialShots,
+    restored?.shots ?? initialShots,
   );
   const filter = getFilter(design.filterId);
   const look = useMemo(
@@ -327,6 +341,7 @@ export default function BoothPage({
   const leave = (go: () => void) => {
     if (isDone || !session.shots.some(Boolean) || window.confirm("Leave the booth? Your photos will be lost.")) {
       session.cancel();
+      if (persistKey) void clearSession(persistKey);
       go();
     }
   };
@@ -384,6 +399,9 @@ export default function BoothPage({
   };
   const canDeleteFromServer = !serverDeleted && (isDone || (isSecond && passUpload === "sent"));
 
+  /* ── take turns, person A: the link made for these exact photos (kept across refresh) ── */
+  const [savedLink, setSavedLink] = useState<{ key: string; url: string } | null>(() => restored?.link ?? null);
+
   /* ── take turns, person A: my half of each photo, for the send screen ── */
   const firstHalves = useMemo(() => {
     if (!isFirst || !allTaken) return null;
@@ -398,6 +416,23 @@ export default function BoothPage({
       key: session.shots.map((s) => s?.id).join("|"),
     };
   }, [isFirst, allTaken, session.shots, layout]);
+
+  /* ── survive a page refresh: save the session on this device (debounced) ── */
+  useEffect(() => {
+    if (!persistKey) return;
+    const t = setTimeout(() => {
+      void saveSession(persistKey, {
+        design,
+        stickers,
+        phase,
+        retakeIndex,
+        shots: session.shots,
+        ownShots: isSecond ? layout.slots.map((_, i) => myHalves.current.get(i) ?? null) : undefined,
+        link: savedLink ?? undefined,
+      });
+    }, 400);
+    return () => clearTimeout(t);
+  }, [persistKey, design, stickers, phase, retakeIndex, session.shots, isSecond, layout, savedLink]);
 
   /* ── duo: sync ── */
   const { setLocalStream } = duo ?? {};
@@ -453,7 +488,7 @@ export default function BoothPage({
           setToast(isHost ? "Your friend joined! Strike a pose." : "Connected! Say cheese.");
           break;
         case "__closed":
-          setToast(isHost ? "Your friend left. They can rejoin with the same link." : "The live session ended.");
+          setToast(isHost ? "Your friend left. They can rejoin with the same link." : "Connection lost — reconnecting…");
           break;
       }
       if (isGuest) {
@@ -777,7 +812,7 @@ export default function BoothPage({
           <div className="mx-auto flex items-center gap-2 md:mx-0 md:ml-6">
             <StepPill n={1} label="Shoot" active={phase === "shoot"} done={phase === "edit"} p={p} />
             <span className="h-px w-5" style={{ backgroundColor: p.border }} />
-            <StepPill n={2} label="Edit" active={phase === "edit"} done={false} p={p} />
+            <StepPill n={2} label={isFirst ? "Send" : "Edit"} active={phase === "edit"} done={false} p={p} />
           </div>
 
           <div className="ml-auto hidden items-center gap-2 lg:flex">
@@ -835,7 +870,10 @@ export default function BoothPage({
                 className="w-full max-w-md rounded-2xl border p-4 text-center text-sm"
                 style={{ borderColor: p.border, backgroundColor: p.panel, color: p.text }}
               >
-                {duo.error ?? "The live session ended. You can still edit and save the photos you took together."}
+                {duo.error ??
+                  (duo.status === "connecting"
+                    ? "Your friend's connection dropped — reconnecting automatically…"
+                    : "The live session ended. You can still edit and save the photos you took together.")}
               </div>
             )}
             {totalShots > 1 && (
@@ -984,6 +1022,8 @@ export default function BoothPage({
           halfAspects={firstHalves.aspects}
           onRetake={retakeFromEdit}
           onCreate={() => pass.create(firstHalves.canvases, { filterId: design.filterId, intensity: design.intensity })}
+          initialLink={savedLink?.key === firstHalves.key ? savedLink.url : undefined}
+          onLinkCreated={(url) => setSavedLink({ key: firstHalves.key, url })}
           palette={p}
         />
       ) : (
