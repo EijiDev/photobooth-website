@@ -101,6 +101,35 @@ export interface DuoSession {
   ) => Promise<HTMLCanvasElement | null>;
 }
 
+/**
+ * ICE servers for the connection:
+ *  - STUN (free) lets devices find a direct path to each other.
+ *  - TURN relay (Cloudflare, via our /api/turn function) carries the video when a
+ *    direct path is blocked — e.g. home routers that isolate devices on the same Wi-Fi.
+ * PeerJS's built-in free relays are no longer reachable, so they're not used.
+ */
+async function loadIceServers(): Promise<RTCIceServer[]> {
+  const stun: RTCIceServer[] = [
+    { urls: "stun:stun.cloudflare.com:3478" },
+    { urls: "stun:stun.l.google.com:19302" },
+  ];
+  try {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 4000);
+    const res = await fetch("/api/turn", { signal: ctrl.signal, cache: "no-store" });
+    clearTimeout(t);
+    if (!res.ok) return stun;
+    const data = (await res.json()) as { iceServers?: RTCIceServer[] };
+    return [...stun, ...(data.iceServers ?? [])];
+  } catch {
+    return stun; // no relay configured (e.g. local dev): direct connections only
+  }
+}
+
+/** Shown when the devices found no path at all (direct blocked + no relay). */
+const BLOCKED_MESSAGE =
+  "Your devices couldn't reach each other — this network blocks direct connections. Try mobile data on one device, or a different Wi-Fi.";
+
 function friendlyError(type: string | undefined, role: DuoRole): string {
   switch (type) {
     case "peer-unavailable":
@@ -241,6 +270,15 @@ export function useDuoSession(role: DuoRole, joinCode?: string): DuoSession {
   const attachConn = useCallback(
     (conn: DataConnection) => {
       connRef.current = conn;
+      // Connection attempt definitely failed (no direct path, no working relay) → say so
+      // instead of loading forever.
+      const pc = conn.peerConnection;
+      pc?.addEventListener("iceconnectionstatechange", () => {
+        if (pc.iceConnectionState === "failed" && connRef.current === conn && !conn.open) {
+          setError(BLOCKED_MESSAGE);
+          setStatus(role === "host" ? "waiting" : "error");
+        }
+      });
       conn.on("open", () => {
         setStatus("connected");
         setError(null);
@@ -314,11 +352,12 @@ export function useDuoSession(role: DuoRole, joinCode?: string): DuoSession {
     // duplicate room is registered on the matchmaker.
     const start = setTimeout(() => {
       if (destroyed) return;
-      peer =
-        role === "host"
-          ? new Peer(hostId, { debug: 0 })
-          : new Peer({ debug: 0 });
-      setup(peer);
+      loadIceServers().then((iceServers) => {
+        if (destroyed) return;
+        const options = { debug: 0 as const, config: { iceServers } };
+        peer = role === "host" ? new Peer(hostId, options) : new Peer(options);
+        setup(peer);
+      });
     }, 30);
 
     const setup = (peer: Peer) => {
