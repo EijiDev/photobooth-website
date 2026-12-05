@@ -139,8 +139,9 @@ export default function PassSend({ halves, halfAspects, onRetake, onCreate, pale
             </button>
           </div>
           <p className="mt-3 text-xs leading-relaxed" style={{ color: p.sub }}>
-            The link works for 7 days. When your friend finishes, open the same link to get your finished strip. Photos are
-            stored privately and deleted automatically after 7 days.
+            The link works for 7 days. When your friend finishes, open the same link to get your finished strip. Your
+            photos are end-to-end encrypted — the key is inside this link, so not even Pose &amp; Repeat can see them —
+            and they're deleted after 7 days. Only share it with your friend.
           </p>
         </div>
       ) : (
@@ -161,7 +162,8 @@ export default function PassSend({ halves, halfAspects, onRetake, onCreate, pale
             {busy ? "Saving your photos…" : "Get the link for your friend"}
           </button>
           <p className="text-center text-xs" style={{ color: p.sub }}>
-            Not happy with one? Tap it to retake. Your photos are uploaded privately and deleted after 7 days.
+            Not happy with one? Tap it to retake. Photos are end-to-end encrypted on your phone before upload and deleted
+            after 7 days.
           </p>
         </>
       )}

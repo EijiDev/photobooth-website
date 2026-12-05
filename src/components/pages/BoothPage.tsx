@@ -50,7 +50,7 @@ import EditPanel from "../booth/EditPanel";
 import SavePreview from "../booth/SavePreview";
 import DuoInvite from "../booth/DuoInvite";
 import PassSend from "../booth/PassSend";
-import { cropHalf, halfAspect, type PassMode } from "../../pass/client";
+import { cropHalf, halfAspect, PassError, type PassMode } from "../../pass/client";
 import type { DuoSession } from "../../duo/useDuoSession";
 import { combineSideBySide, decodeFrame, encodeFrame, grabVideoFrame, type DuoMessage } from "../../duo/protocol";
 
@@ -342,12 +342,13 @@ export default function BoothPage({
   };
 
   /* ── take turns, person B: send my halves once all photos are taken ── */
-  const [passUpload, setPassUpload] = useState<"idle" | "sending" | "sent" | "error">("idle");
+  const [passUpload, setPassUpload] = useState<"idle" | "sending" | "sent" | "error" | "claimed">("idle");
+  const [serverDeleted, setServerDeleted] = useState(false);
   const [uploadTry, setUploadTry] = useState(0);
   const sentShots = useRef<unknown>(null);
   const submitSecond = pass?.role === "second" ? pass.submit : null;
   useEffect(() => {
-    if (!submitSecond || phase !== "edit" || !allTaken) return;
+    if (!submitSecond || serverDeleted || phase !== "edit" || !allTaken) return;
     if (sentShots.current === session.shots) return;
     sentShots.current = session.shots;
     const halves = layout.slots.map((slot, i) => cropHalf(myHalves.current.get(i)!, slot.w / slot.h));
@@ -360,11 +361,27 @@ export default function BoothPage({
         setPassUpload("sent");
         setToast("Sent! Your friend can open the same link to get the finished strip.");
       })
-      .catch(() => {
+      .catch((e) => {
+        if (e instanceof PassError && e.kind === "claimed") return setPassUpload("claimed");
         sentShots.current = null; // allow a retry
         setPassUpload("error");
       });
-  }, [submitSecond, phase, allTaken, session.shots, layout, uploadTry]);
+  }, [submitSecond, serverDeleted, phase, allTaken, session.shots, layout, uploadTry]);
+
+  /** Wipe this take-turns strip from the server now (both people lose the link). */
+  const removeFromServer = async () => {
+    if (pass?.role !== "second" && pass?.role !== "done") return;
+    if (!window.confirm("Delete this strip from the server now? Neither of you will be able to open the link again — save your copy first."))
+      return;
+    try {
+      await pass.remove();
+      setServerDeleted(true);
+      setToast("Deleted from the server. Only the copies you saved remain.");
+    } catch {
+      setToast("Couldn't delete right now — check your internet and try again.");
+    }
+  };
+  const canDeleteFromServer = !serverDeleted && (isDone || (isSecond && passUpload === "sent"));
 
   /* ── take turns, person A: my half of each photo, for the send screen ── */
   const firstHalves = useMemo(() => {
@@ -1020,15 +1037,25 @@ export default function BoothPage({
             palette={p}
             footer={
               <>
+              {canDeleteFromServer && (
+                <p className="mb-2 text-center text-xs" style={{ color: p.sub }}>
+                  Saved your copy?{" "}
+                  <button type="button" className="font-semibold underline underline-offset-2" onClick={removeFromServer}>
+                    Delete from server
+                  </button>
+                </p>
+              )}
               {isSecond && passUpload !== "idle" && (
                 <p className="mb-2 flex items-center justify-center gap-1.5 text-xs" style={{ color: p.sub, fontWeight: 600 }}>
                   {passUpload === "sending" && <LoaderCircle size={13} className="animate-spin" />}
                   {passUpload === "sent" && <Check size={13} className="text-emerald-600" />}
                   {passUpload === "sending"
-                    ? "Sending your photos to your friend…"
+                    ? "Encrypting & sending your photos to your friend…"
                     : passUpload === "sent"
                       ? "Sent — your friend can open the same link to get this strip"
-                      : "Couldn't send to your friend."}
+                      : passUpload === "claimed"
+                        ? "This strip was already finished on another phone, so your photos weren't sent."
+                        : "Couldn't send to your friend."}
                   {passUpload === "error" && (
                     <button type="button" className="underline" onClick={() => setUploadTry((n) => n + 1)}>
                       Try again

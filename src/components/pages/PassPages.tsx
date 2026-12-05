@@ -1,11 +1,21 @@
 import { useEffect, useMemo, useState } from "react";
-import { Camera, LoaderCircle, UserRound } from "lucide-react";
+import { Camera, LoaderCircle, Lock, UserRound } from "lucide-react";
 import type { BoothConfig } from "../../booth/types";
 import { getFrame, normalizeCount } from "../../booth/config/frames";
 import { boothPalette } from "../../booth/ui";
 import { combineSideBySide } from "../../duo/protocol";
-import { createPass, halfAspect, loadPass, PassError, passLink, submitSecond, type LoadedPass } from "../../pass/client";
+import {
+  createPass,
+  deletePass,
+  halfAspect,
+  loadPass,
+  PassError,
+  passSecretsFromUrl,
+  submitSecond,
+  type LoadedPass,
+} from "../../pass/client";
 import Logo from "../layout/Logo";
+import { BRAND } from "../../brand";
 import BoothPage from "./BoothPage";
 
 interface CommonProps {
@@ -23,7 +33,7 @@ export function PassFirstBooth({ config, onBack, ...rest }: CommonProps & { conf
       onBack={onBack}
       pass={{
         role: "first",
-        create: async (halves, look) => passLink(await createPass(config, look, halves)),
+        create: (halves, look) => createPass(config, look, halves),
       }}
     />
   );
@@ -33,6 +43,8 @@ type Load = { kind: "loading" } | { kind: "error"; message: string } | { kind: "
 
 const errorText = (e: unknown) => {
   const kind = e instanceof PassError ? e.kind : "network";
+  if (kind === "incomplete-link" || kind === "bad-key")
+    return "This link is incomplete — the end part (with the secret key) is missing or changed. Ask your friend to copy and send the whole link again.";
   if (kind === "not-found") return "This strip has expired or doesn't exist anymore. Links work for 7 days — ask your friend to start a new one.";
   if (kind === "not-configured") return "Take-turns isn't set up on this website yet.";
   return "Couldn't load the strip. Check your internet connection and try again.";
@@ -41,18 +53,23 @@ const errorText = (e: unknown) => {
 /** Opened from a take-turns link (?finish=ID): finish the strip, or open the finished one. */
 export function FinishPage({ id, dark, onToggleDark, onHome }: CommonProps & { id: string }) {
   const p = boothPalette(dark);
-  const [load, setLoad] = useState<Load>({ kind: "loading" });
+  // The decryption key + write secret are in the link #fragment (never sent to the server).
+  const [secrets] = useState(passSecretsFromUrl);
+  const [load, setLoad] = useState<Load>(() =>
+    secrets ? { kind: "loading" } : { kind: "error", message: errorText(new PassError("incomplete-link")) },
+  );
   const [started, setStarted] = useState(false);
 
   useEffect(() => {
+    if (!secrets) return;
     let alive = true;
-    loadPass(id)
+    loadPass(id, secrets)
       .then((data) => alive && setLoad({ kind: "ready", data }))
       .catch((e) => alive && setLoad({ kind: "error", message: errorText(e) }));
     return () => {
       alive = false;
     };
-  }, [id]);
+  }, [id, secrets]);
 
   const data = load.kind === "ready" ? load.data : null;
   const layout = useMemo(() => {
@@ -76,7 +93,7 @@ export function FinishPage({ id, dark, onToggleDark, onHome }: CommonProps & { i
       <BoothPage
         {...common}
         config={data.config}
-        pass={{ role: "done" }}
+        pass={{ role: "done", remove: () => deletePass(id, secrets!) }}
         initialShots={finished}
         initialLook={{ filterId: data.filterId, intensity: data.intensity }}
       />
@@ -88,7 +105,12 @@ export function FinishPage({ id, dark, onToggleDark, onHome }: CommonProps & { i
       <BoothPage
         {...common}
         config={data.config}
-        pass={{ role: "second", partner: data.a, submit: (halves) => submitSecond(id, halves) }}
+        pass={{
+          role: "second",
+          partner: data.a,
+          submit: (halves) => submitSecond(id, secrets!, halves),
+          remove: () => deletePass(id, secrets!),
+        }}
         initialLook={{ filterId: data.filterId, intensity: data.intensity }}
       />
     );
@@ -167,6 +189,17 @@ export function FinishPage({ id, dark, onToggleDark, onHome }: CommonProps & { i
           >
             <Camera size={17} /> Start my photos
           </button>
+          <p
+            className="flex items-start gap-2 rounded-2xl border px-3.5 py-3 text-left text-xs leading-relaxed"
+            style={{ borderColor: p.border, backgroundColor: p.panel, color: p.sub }}
+          >
+            <Lock size={14} className="mt-0.5 shrink-0 text-red-600" />
+            <span>
+              <b style={{ color: p.text }}>Private by design.</b> When you finish, your photos are end-to-end encrypted on
+              your phone and stored only so your friend can get the finished strip — not even {BRAND.name} can see
+              them. They're deleted after 7 days, or right away with “Delete from server”.
+            </span>
+          </p>
           <p className="text-xs" style={{ color: p.sub }}>
             Your browser will ask to use the camera — tap Allow. Available until{" "}
             {new Date(data.expiresAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}.

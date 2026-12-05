@@ -4,7 +4,7 @@ export const features = [
   {
     icon: Camera,
     title: "Browser Based",
-    description: "No apps or sign-ups. Photos stay on your device — take-turns duo strips are stored privately for 7 days, then deleted."
+    description: "No apps or sign-ups. Photos stay on your device — take-turns duo strips are end-to-end encrypted and deleted after 7 days."
   },
   {
     icon: Sparkles,
