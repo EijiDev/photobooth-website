@@ -11,6 +11,7 @@ import {
   Square,
   Sun,
   SwitchCamera,
+  Lock,
   Timer,
   UserRound,
   Zap,
@@ -371,12 +372,12 @@ export default function BoothPage({
   /** Wipe this take-turns strip from the server now (both people lose the link). */
   const removeFromServer = async () => {
     if (pass?.role !== "second" && pass?.role !== "done") return;
-    if (!window.confirm("Delete this strip from the server now? Neither of you will be able to open the link again — save your copy first."))
+    if (!window.confirm("Delete these photos now? The link will stop working for both of you — save your copy first."))
       return;
     try {
       await pass.remove();
       setServerDeleted(true);
-      setToast("Deleted from the server. Only the copies you saved remain.");
+      setToast("Deleted. Only the copies you saved remain.");
     } catch {
       setToast("Couldn't delete right now — check your internet and try again.");
     }
@@ -1038,10 +1039,11 @@ export default function BoothPage({
             footer={
               <>
               {canDeleteFromServer && (
-                <p className="mb-2 text-center text-xs" style={{ color: p.sub }}>
-                  Saved your copy?{" "}
+                <p className="mb-2 flex items-center justify-center gap-1.5 text-xs" style={{ color: p.sub }}>
+                  <Lock size={12} className="text-red-600 dark:text-red-400" />
+                  Private &amp; secure ·
                   <button type="button" className="font-semibold underline underline-offset-2" onClick={removeFromServer}>
-                    Delete from server
+                    Delete now
                   </button>
                 </p>
               )}

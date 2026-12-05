@@ -15,7 +15,6 @@ import {
   type LoadedPass,
 } from "../../pass/client";
 import Logo from "../layout/Logo";
-import { BRAND } from "../../brand";
 import BoothPage from "./BoothPage";
 
 interface CommonProps {
@@ -195,9 +194,8 @@ export function FinishPage({ id, dark, onToggleDark, onHome }: CommonProps & { i
           >
             <Lock size={14} className="mt-0.5 shrink-0 text-red-600" />
             <span>
-              <b style={{ color: p.text }}>Private by design.</b> When you finish, your photos are end-to-end encrypted on
-              your phone and stored only so your friend can get the finished strip — not even {BRAND.name} can see
-              them. They're deleted after 7 days, or right away with “Delete from server”.
+              <b style={{ color: p.text }}>Private &amp; secure.</b> Only you and your friend can see these photos. They're
+              deleted after 7 days.
             </span>
           </p>
           <p className="text-xs" style={{ color: p.sub }}>

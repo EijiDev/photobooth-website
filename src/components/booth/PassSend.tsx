@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Check, Copy, LoaderCircle, RotateCcw, Send, UserRound } from "lucide-react";
+import { Check, Copy, LoaderCircle, Lock, RotateCcw, Send, UserRound } from "lucide-react";
 import type { BoothPalette } from "../../booth/ui";
 import { PassError } from "../../pass/client";
 import { BRAND } from "../../brand";
@@ -139,10 +139,9 @@ export default function PassSend({ halves, halfAspects, onRetake, onCreate, pale
             </button>
           </div>
           <p className="mt-3 text-xs leading-relaxed" style={{ color: p.sub }}>
-            The link works for 7 days. When your friend finishes, open the same link to get your finished strip. Your
-            photos are end-to-end encrypted — the key is inside this link, so not even Pose &amp; Repeat can see them —
-            and they're deleted after 7 days. Only share it with your friend.
+            Open the same link later to get your finished strip.
           </p>
+          <PrivateNote p={p} />
         </div>
       ) : (
         <>
@@ -162,11 +161,21 @@ export default function PassSend({ halves, halfAspects, onRetake, onCreate, pale
             {busy ? "Saving your photos…" : "Get the link for your friend"}
           </button>
           <p className="text-center text-xs" style={{ color: p.sub }}>
-            Not happy with one? Tap it to retake. Photos are end-to-end encrypted on your phone before upload and deleted
-            after 7 days.
+            Not happy with one? Tap it to retake.
           </p>
+          <PrivateNote p={p} />
         </>
       )}
     </main>
+  );
+}
+
+/** Short privacy line: photos are end-to-end encrypted and expire after 7 days. */
+function PrivateNote({ p }: { p: BoothPalette }) {
+  return (
+    <p className="mt-2 flex items-center justify-center gap-1.5 text-xs" style={{ color: p.sub }}>
+      <Lock size={12} className="text-red-600 dark:text-red-400" />
+      Private &amp; secure · only you and your friend can see these · expires in 7 days
+    </p>
   );
 }
