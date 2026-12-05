@@ -236,6 +236,8 @@ export interface BoothConfig {
   frameId: string;
   count: number;
   themeId: string;
+  /** Long-distance duo: invite a friend by link and shoot together live. */
+  duo?: boolean;
 }
 
 /** An unfiltered, full-frame (already mirrored for selfies) capture. */

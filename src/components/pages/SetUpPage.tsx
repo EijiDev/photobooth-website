@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode } from "react";
-import { ArrowLeft, Check, ChevronRight } from "lucide-react";
+import { ArrowLeft, Camera, Check, ChevronRight, HeartHandshake } from "lucide-react";
 import NavBar from "../layout/NavBar";
 import type { BoothConfig } from "../../booth/types";
 import { FRAMES, getFrame, normalizeCount } from "../../booth/config/frames";
@@ -27,6 +27,7 @@ export default function SetupPage({
   const [frameId, setFrameId] = useState(initial.frameId);
   const [count, setCount] = useState(initial.count);
   const [themeId, setThemeId] = useState(initial.themeId);
+  const [duo, setDuo] = useState(!!initial.duo);
 
   const frame = getFrame(frameId);
   const shots = normalizeCount(frame, count);
@@ -69,8 +70,64 @@ export default function SetupPage({
           Pick a layout and a frame design. You can still change the design, filters, stickers and text after shooting.
         </p>
 
-        {/* Step 1 — Frame */}
-        <Step n={1} title="Choose a frame" palette={p}>
+        {/* Step 1 — Who's in the photo */}
+        <Step n={1} title="How are you shooting?" palette={p}>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {[
+              {
+                value: false,
+                icon: Camera,
+                title: "Solo or same room",
+                desc: "Everyone poses in front of this phone or laptop.",
+              },
+              {
+                value: true,
+                icon: HeartHandshake,
+                title: "Long-distance duo",
+                desc: "Send a link to a friend or partner and pose together live from different places. You'll each appear side by side in every photo.",
+              },
+            ].map((m) => {
+              const active = duo === m.value;
+              const Icon = m.icon;
+              return (
+                <button
+                  key={m.title}
+                  type="button"
+                  onClick={() => setDuo(m.value)}
+                  className="relative flex items-start gap-3 rounded-3xl border p-4 text-left transition-all duration-300 active:scale-[0.98]"
+                  style={{ backgroundColor: p.panel, borderColor: active ? p.accent : p.border }}
+                  aria-pressed={active}
+                >
+                  <span
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full"
+                    style={{ backgroundColor: active ? p.accent : p.chip, color: active ? "#fff" : p.text }}
+                  >
+                    <Icon size={19} />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block text-sm font-bold" style={{ color: active ? p.accent : p.text }}>
+                      {m.title}
+                    </span>
+                    <span className="mt-0.5 block text-xs leading-snug" style={{ color: p.sub }}>
+                      {m.desc}
+                    </span>
+                  </span>
+                  {active && (
+                    <span
+                      className="animate-pop absolute right-3 top-3 flex h-5 w-5 items-center justify-center rounded-full text-white"
+                      style={{ backgroundColor: p.accent }}
+                    >
+                      <Check size={11} strokeWidth={3} />
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </Step>
+
+        {/* Step 2 — Frame */}
+        <Step n={2} title="Choose a frame" palette={p}>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
             {thumbs.map(({ frame: f, layout }) => {
               const active = f.id === frameId;
@@ -137,7 +194,7 @@ export default function SetupPage({
         </Step>
 
         {/* Step 2 — Theme */}
-        <Step n={2} title={`Frame design (${THEMES.length} styles)`} palette={p}>
+        <Step n={3} title={`Frame design (${THEMES.length} styles)`} palette={p}>
           <ThemePicker value={themeId} onChange={setThemeId} lockedTo={frame.lockedTheme} palette={p} />
         </Step>
 
@@ -159,13 +216,14 @@ export default function SetupPage({
                 {frame.name}
               </p>
               <p className="truncate">
+                {duo ? "Live duo · " : ""}
                 {shots} photo{shots > 1 ? "s" : ""} · {getTheme(effectiveTheme).name}
               </p>
             </div>
           </div>
           <button
             type="button"
-            onClick={() => onOpenCamera({ frameId, count: shots, themeId: effectiveTheme })}
+            onClick={() => onOpenCamera({ frameId, count: shots, themeId: effectiveTheme, duo })}
             className="flex shrink-0 items-center gap-2 rounded-full bg-red-600 px-6 py-3 text-sm font-bold text-white shadow-md transition-all hover:bg-red-700 active:scale-95"
           >
             Open Camera <ChevronRight size={16} strokeWidth={2.5} />

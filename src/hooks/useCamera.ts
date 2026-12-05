@@ -90,7 +90,8 @@ export function useCamera(active: boolean, facing: Facing) {
     const video = videoRef.current;
     if (!video || video.readyState < 2 || !video.videoWidth) return null;
     const c = createCanvas(video.videoWidth, video.videoHeight);
-    const ctx = ctx2d(c);
+    // CPU-backed: stored photos must survive GPU context loss (which blanks canvases).
+    const ctx = ctx2d(c, true);
     if (mirror) {
       ctx.translate(c.width, 0);
       ctx.scale(-1, 1);

@@ -12,7 +12,9 @@ export type ShootResult = "complete" | "partial" | "cancelled" | "camera-not-rea
  * Each shot is stored raw (unfiltered, uncropped), so filters and retakes can
  * be changed later without quality loss.
  */
-export function useBoothSession(totalShots: number, capture: () => HTMLCanvasElement | null) {
+type Capture = (index: number) => HTMLCanvasElement | null | Promise<HTMLCanvasElement | null>;
+
+export function useBoothSession(totalShots: number, capture: Capture) {
   const [shots, setShots] = useState<(RawShot | null)[]>(() => Array(totalShots).fill(null));
   const [countdown, setCountdown] = useState<number | null>(null);
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
@@ -45,7 +47,7 @@ export function useBoothSession(totalShots: number, capture: () => HTMLCanvasEle
         if (!alive()) return "cancelled";
         setCountdown(null);
 
-        const canvas = capture();
+        const canvas = await capture(index); // duo mode waits for the friend's photo
         if (!canvas) {
           setActiveIndex(null);
           return "camera-not-ready";
@@ -81,5 +83,34 @@ export function useBoothSession(totalShots: number, capture: () => HTMLCanvasEle
     setActiveIndex(null);
   }, [totalShots]);
 
-  return { shots, countdown, activeIndex, flashKey, running: activeIndex !== null, shoot, cancel, reset };
+  /** Duo guest: store a photo the host sent. */
+  const put = useCallback((index: number, canvas: HTMLCanvasElement) => {
+    const next = [...shotsRef.current];
+    next[index] = { id: uid(), canvas };
+    shotsRef.current = next;
+    setShots(next);
+  }, []);
+
+  /** Duo guest: play the flash in sync with the host's snap. */
+  const flash = useCallback(() => setFlashKey((k) => k + 1), []);
+
+  /** Duo guest: show the host's countdown. */
+  const mirrorCountdown = useCallback((value: number | null, index: number | null) => {
+    setCountdown(value);
+    setActiveIndex(index);
+  }, []);
+
+  return {
+    shots,
+    countdown,
+    activeIndex,
+    flashKey,
+    running: activeIndex !== null,
+    shoot,
+    cancel,
+    reset,
+    put,
+    flash,
+    mirrorCountdown,
+  };
 }

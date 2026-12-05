@@ -12,6 +12,7 @@ import {
   Sun,
   SwitchCamera,
   Timer,
+  UserRound,
   Zap,
 } from "lucide-react";
 import type { BoothConfig, Design, PlacedSticker } from "../../booth/types";
@@ -47,6 +48,9 @@ import FilterPicker from "../booth/FilterPicker";
 import StripEditor from "../booth/StripEditor";
 import EditPanel from "../booth/EditPanel";
 import SavePreview from "../booth/SavePreview";
+import DuoInvite from "../booth/DuoInvite";
+import type { DuoSession } from "../../duo/useDuoSession";
+import { combineSideBySide, decodeFrame, encodeFrame, grabVideoFrame, type DuoMessage } from "../../duo/protocol";
 
 interface BoothPageProps {
   dark: boolean;
@@ -54,6 +58,8 @@ interface BoothPageProps {
   config: BoothConfig;
   onBack: () => void;
   onHome: () => void;
+  /** Long-distance duo session (host or guest). */
+  duo?: DuoSession;
 }
 
 /** Countdown options in seconds. 0 = no timer: every tap captures instantly. */
@@ -80,7 +86,10 @@ const uid = () =>
  *  - shoot: live viewfinder with filter, countdown + flash, per-photo retake
  *  - edit:  composed strip preview, filter/theme/stickers/text, download & share
  */
-export default function BoothPage({ dark, onToggleDark, config, onBack, onHome }: BoothPageProps) {
+export default function BoothPage({ dark, onToggleDark, config, onBack, onHome, duo }: BoothPageProps) {
+  const isHost = duo?.role === "host";
+  const isGuest = duo?.role === "guest";
+  const connected = duo?.status === "connected";
   const p = boothPalette(dark);
   const frame = getFrame(config.frameId);
   const count = normalizeCount(frame, config.count);
@@ -90,7 +99,7 @@ export default function BoothPage({ dark, onToggleDark, config, onBack, onHome }
   const [sessionDate] = useState(() => new Date());
   const dateText = formatDateStamp(sessionDate);
 
-  const [phase, setPhase] = useState<"shoot" | "edit">("shoot");
+  const [phase, setPhase] = useState<"shoot" | "edit">(() => duo?.hello?.phase ?? "shoot");
   const [facing, setFacing] = useState<Facing>("user");
   const [timer, setTimerState] = useState(loadTimer);
   const setTimer = (t: number) => {
@@ -102,13 +111,13 @@ export default function BoothPage({ dark, onToggleDark, config, onBack, onHome }
     }
   };
   const instant = timer === 0;
-  const [retakeIndex, setRetakeIndex] = useState<number | null>(null);
+  const [retakeIndex, setRetakeIndex] = useState<number | null>(() => duo?.hello?.retakeIndex ?? null);
   const [design, setDesign] = useState<Design>(() => ({
     frameId: frame.id,
     count,
     themeId: frame.lockedTheme ?? config.themeId,
-    filterId: DEFAULT_FILTER_ID,
-    intensity: 1,
+    filterId: duo?.hello?.filterId ?? DEFAULT_FILTER_ID,
+    intensity: duo?.hello?.intensity ?? 1,
     caption: frame.defaultCaption,
     captionFontId: frame.defaultFont ?? "bold-sans",
     footer: "",
@@ -126,8 +135,41 @@ export default function BoothPage({ dark, onToggleDark, config, onBack, onHome }
   const isPhone = useMediaQuery("(pointer: coarse)");
   const [ios] = useState(isIOSDevice);
 
-  const camera = useCamera(phase === "shoot", facing);
-  const session = useBoothSession(totalShots, camera.capture);
+  // Duo keeps the camera on while editing too, so the live call never drops.
+  const camera = useCamera(phase === "shoot" || !!duo, facing);
+
+  /* ── long-distance duo ── */
+  const duoSend = duo?.send;
+  const remoteVideo = useRef<HTMLVideoElement | null>(null);
+  const attachRemote = useCallback((el: HTMLVideoElement | null) => {
+    remoteVideo.current = el;
+  }, []);
+  const snapSeq = useRef(0);
+  const { capture: captureLocal } = camera;
+  /**
+   * Host capture: tell the friend to snap, grab my frame, wait for theirs
+   * (fallback: their live video), join side by side, and send the result back.
+   */
+  const captureDuo = useCallback(
+    async (index: number) => {
+      if (!duo) return null;
+      const id = ++snapSeq.current;
+      duo.send({ type: "snap", id, index });
+      const mine = captureLocal();
+      if (!mine) return null;
+      let theirs = await duo.waitForFrame(id, 5000);
+      if (!theirs && remoteVideo.current) theirs = grabVideoFrame(remoteVideo.current, duo.remoteMirror);
+      if (!theirs) return null;
+      const slot = layout.slots[index];
+      const combined = combineSideBySide(mine, theirs, slot.w / slot.h);
+      encodeFrame(combined)
+        .then((data) => duo.send({ type: "shot", index, data }))
+        .catch(() => {});
+      return combined;
+    },
+    [duo, captureLocal, layout],
+  );
+  const session = useBoothSession(totalShots, isHost ? captureDuo : camera.capture);
   const filter = getFilter(design.filterId);
   const look = useMemo(
     () => resolveLook(getFilter(design.filterId), design.intensity),
@@ -136,6 +178,12 @@ export default function BoothPage({ dark, onToggleDark, config, onBack, onHome }
   const processed = useProcessedShots(session.shots, layout, look, phase === "edit", sessionDate);
 
   const updateDesign = (patch: Partial<Design>) => setDesign((d) => ({ ...d, ...patch }));
+  /** Filter changes while shooting are shared live with the duo friend. */
+  const changeFilter = (patch: { filterId?: string; intensity?: number }) => {
+    const next = { filterId: patch.filterId ?? design.filterId, intensity: patch.intensity ?? design.intensity };
+    updateDesign(next);
+    if (duo && phase === "shoot") duo.send({ type: "filter", ...next });
+  };
 
   /* ── responsive edit layout ── */
   const wide = useMediaQuery(WIDE_LAYOUT);
@@ -186,6 +234,11 @@ export default function BoothPage({ dark, onToggleDark, config, onBack, onHome }
   };
 
   const onShutter = () => {
+    if (isGuest) {
+      if (connected && !session.running) duo.send({ type: "shutter" });
+      return;
+    }
+    if (duo && !connected) return setToast("Wait for your friend to join first.");
     if (session.running) {
       // Countdown mode: tapping again stops the sequence. Instant mode: ignore double taps.
       if (!instant) session.cancel();
@@ -217,6 +270,10 @@ export default function BoothPage({ dark, onToggleDark, config, onBack, onHome }
   }, [phase]);
 
   const retakeFromEdit = (i: number) => {
+    if (isGuest) {
+      duo.send({ type: "retake", index: i });
+      return;
+    }
     setSelectedSticker(null);
     setRetakeIndex(i);
     setPhase("shoot");
@@ -230,12 +287,114 @@ export default function BoothPage({ dark, onToggleDark, config, onBack, onHome }
   };
 
   const startOver = () => {
+    if (isGuest) return setToast("Only the person who sent the invite can start over.");
     if (!window.confirm("Start over with new photos?")) return;
     session.reset();
+    duo?.send({ type: "reset" });
     setStickers([]);
     setRetakeIndex(null);
     setPhase("shoot");
   };
+
+  /* ── duo: sync ── */
+  const { setLocalStream } = duo ?? {};
+  useEffect(() => {
+    setLocalStream?.(camera.stream);
+  }, [setLocalStream, camera.stream]);
+
+  // Tell the friend whether to mirror my video (front camera = mirrored, like my own preview).
+  useEffect(() => {
+    if (connected) duoSend?.({ type: "mirror", mirror: camera.mirror });
+  }, [connected, duoSend, camera.mirror]);
+
+  // Host → guest: countdown and screen (shoot/edit) follow the host.
+  useEffect(() => {
+    if (isHost && connected) duoSend?.({ type: "countdown", value: session.countdown, index: session.activeIndex });
+  }, [isHost, connected, duoSend, session.countdown, session.activeIndex]);
+  useEffect(() => {
+    if (isHost && connected) duoSend?.({ type: "phase", phase, retakeIndex });
+  }, [isHost, connected, duoSend, phase, retakeIndex]);
+
+  // Latest values for the message handler / join handshake (avoids stale closures).
+  const latest = useRef({ design, phase, retakeIndex, shots: session.shots, onShutter, retakeFromEdit, runShoot });
+  useEffect(() => {
+    latest.current = { design, phase, retakeIndex, shots: session.shots, onShutter, retakeFromEdit, runShoot };
+  });
+
+  // Host: when the friend (re)joins, send the setup and any photos already taken.
+  useEffect(() => {
+    if (!isHost || !connected || !duoSend) return;
+    const l = latest.current;
+    duoSend({
+      type: "hello",
+      config: { frameId: config.frameId, count: config.count, themeId: config.themeId },
+      filterId: l.design.filterId,
+      intensity: l.design.intensity,
+      phase: l.phase,
+      retakeIndex: l.retakeIndex,
+    });
+    l.shots.forEach((shot, index) => {
+      if (shot) encodeFrame(shot.canvas).then((data) => duoSend({ type: "shot", index, data })).catch(() => {});
+    });
+  }, [isHost, connected, duoSend, config]);
+
+  const { put: putShot, flash: flashShot, mirrorCountdown, reset: resetShots, running } = session;
+  const onDuoMessage = useCallback(
+    (msg: DuoMessage) => {
+      const l = latest.current;
+      switch (msg.type) {
+        case "filter":
+          setDesign((d) => ({ ...d, filterId: msg.filterId, intensity: msg.intensity }));
+          break;
+        case "__connected":
+          setToast(isHost ? "Your friend joined! Strike a pose." : "Connected! Say cheese.");
+          break;
+        case "__closed":
+          setToast(isHost ? "Your friend left. They can rejoin with the same link." : "The live session ended.");
+          break;
+      }
+      if (isGuest) {
+        switch (msg.type) {
+          case "countdown":
+            mirrorCountdown(msg.value, msg.index);
+            break;
+          case "snap": {
+            const mine = captureLocal();
+            flashShot();
+            if (mine)
+              encodeFrame(mine)
+                .then((data) => duoSend?.({ type: "frame", id: msg.id, data }))
+                .catch(() => {});
+            break;
+          }
+          case "shot":
+            decodeFrame(msg.data).then((c) => putShot(msg.index, c)).catch(() => {});
+            break;
+          case "phase":
+            setPhase(msg.phase);
+            setRetakeIndex(msg.retakeIndex);
+            break;
+          case "reset":
+            resetShots();
+            break;
+        }
+      }
+      if (isHost) {
+        switch (msg.type) {
+          case "shutter":
+            l.onShutter();
+            break;
+          case "retake":
+            if (l.phase === "edit") l.retakeFromEdit(msg.index);
+            else if (!running) void l.runShoot([msg.index]);
+            break;
+        }
+      }
+    },
+    [isHost, isGuest, captureLocal, duoSend, flashShot, mirrorCountdown, putShot, resetShots, running],
+  );
+  const subscribe = duo?.subscribe;
+  useEffect(() => subscribe?.(onDuoMessage), [subscribe, onDuoMessage]);
 
   /* ── stickers ── */
   const addSticker = (stickerId: string) => {
@@ -407,8 +566,39 @@ export default function BoothPage({ dark, onToggleDark, config, onBack, onHome }
   };
 
   /* ── render ── */
+  const mySource = {
+    stream: camera.stream,
+    mirror: camera.mirror,
+    onElement: camera.attachVideo,
+    tag: duo ? "You" : undefined,
+  };
+  const friendSource = {
+    stream: duo?.remoteStream ?? null,
+    mirror: duo?.remoteMirror ?? true,
+    onElement: attachRemote,
+    tag: "Friend",
+    placeholder: (
+      <span className="flex flex-col items-center gap-1.5 px-3 text-center text-xs text-white/75">
+        <UserRound size={22} />
+        {connected ? "Connecting video…" : "Waiting for your friend"}
+      </span>
+    ),
+  };
+  // Same order on both phones: host on the left, guest on the right — exactly like the photo.
+  const viewfinderSources = !duo ? [mySource] : isHost ? [mySource, friendSource] : [friendSource, mySource];
+
   const capturing = session.countdown !== null;
-  const shutterLabel = session.running
+  const shutterLabel = duo && !connected
+    ? isHost
+      ? "Waiting for your friend…"
+      : "Reconnecting…"
+    : isGuest
+      ? session.running
+        ? "Get ready!"
+        : allTaken && retakeIndex === null
+          ? "Waiting for your friend…"
+          : "Tap to snap together"
+      : session.running
     ? instant
       ? "Snap!"
       : "Tap to stop"
@@ -504,24 +694,32 @@ export default function BoothPage({ dark, onToggleDark, config, onBack, onHome }
         >
           <section className="flex flex-col items-center gap-3 md:[grid-area:cam]">
             <Viewfinder
-              stream={camera.stream}
+              sources={viewfinderSources}
+              loading={!camera.stream}
               error={camera.error}
-              onVideoElement={camera.attachVideo}
-              mirror={camera.mirror}
               look={look}
               slot={layout.slots[viewIndex]}
               countdown={session.countdown}
-              label={retakeIndex !== null ? `Retaking photo ${retakeIndex + 1}` : `Photo ${viewIndex + 1} of ${totalShots}`}
+              label={`${retakeIndex !== null ? `Retaking photo ${retakeIndex + 1}` : `Photo ${viewIndex + 1} of ${totalShots}`}${connected ? " · Live duo" : ""}`}
               dateText={dateText}
               maxHeight="var(--shoot-max)"
             />
+            {isHost && !connected && <DuoInvite duo={duo} palette={p} />}
+            {isGuest && duo.status !== "connected" && (
+              <div
+                className="w-full max-w-md rounded-2xl border p-4 text-center text-sm"
+                style={{ borderColor: p.border, backgroundColor: p.panel, color: p.text }}
+              >
+                {duo.error ?? "The live session ended. You can still edit and save the photos you took together."}
+              </div>
+            )}
             {totalShots > 1 && (
               <ShotTray
                 thumbs={trayThumbs}
                 activeIndex={session.running || retakeIndex !== null ? viewIndex : null}
                 disabled={session.running}
                 cssFilter={look.css}
-                onRetake={(i) => void runShoot([i])}
+                onRetake={(i) => (isGuest ? duo.send({ type: "retake", index: i }) : void runShoot([i]))}
                 p={p}
               />
             )}
@@ -536,9 +734,9 @@ export default function BoothPage({ dark, onToggleDark, config, onBack, onHome }
             </div>
             <FilterPicker
                 selectedId={design.filterId}
-                onSelect={(filterId) => updateDesign({ filterId })}
+                onSelect={(filterId) => changeFilter({ filterId })}
                 intensity={design.intensity}
-                onIntensity={(intensity) => updateDesign({ intensity })}
+                onIntensity={(intensity) => changeFilter({ intensity })}
                 thumbSrc={liveThumb}
                 dateText={dateText}
                 palette={p}
@@ -562,7 +760,8 @@ export default function BoothPage({ dark, onToggleDark, config, onBack, onHome }
             className="flex flex-col items-center gap-3 md:[grid-area:ctrl]"
             style={{ opacity: camera.error ? 0.5 : 1 }}
           >
-            {/* Timer: Off = instant capture on every tap */}
+            {/* Timer: Off = instant capture on every tap (the host's timer runs a duo session) */}
+            {!isGuest && (
             <div
               className="flex items-center gap-1 rounded-full border p-1"
               style={{ borderColor: p.border, backgroundColor: p.panel }}
@@ -596,6 +795,7 @@ export default function BoothPage({ dark, onToggleDark, config, onBack, onHome }
                 </button>
               ))}
             </div>
+            )}
 
             <div className="grid w-full max-w-md grid-cols-[1fr_auto_1fr] items-center gap-3">
               {/* Progress */}
@@ -610,7 +810,7 @@ export default function BoothPage({ dark, onToggleDark, config, onBack, onHome }
               {/* Shutter with progress ring */}
               <ShutterButton
                 running={session.running && !instant}
-                disabled={!camera.stream && !allTaken}
+                disabled={(!camera.stream && !allTaken) || (!!duo && !connected)}
                 progress={totalShots > 1 ? taken / totalShots : 0}
                 label={shutterLabel}
                 onClick={onShutter}
@@ -634,7 +834,7 @@ export default function BoothPage({ dark, onToggleDark, config, onBack, onHome }
               {shutterLabel}
             </span>
 
-            {retakeIndex !== null && !session.running && (
+            {retakeIndex !== null && !session.running && !isGuest && (
               <button
                 type="button"
                 onClick={() => {
@@ -690,7 +890,9 @@ export default function BoothPage({ dark, onToggleDark, config, onBack, onHome }
             stickerCount={stickers.length}
             thumbSrc={editThumb}
             dateText={dateText}
-            onChangeLayout={() => leave(onBack)}
+            onChangeLayout={() =>
+              isGuest ? setToast("Only the person who sent the invite can change the layout.") : leave(onBack)
+            }
             photos={trayThumbs}
             onRetake={retakeFromEdit}
             onStartOver={startOver}

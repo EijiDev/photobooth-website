@@ -9,7 +9,6 @@ import {
   coverCrop,
   createCanvas,
   ctx2d,
-  supportsCanvasFilter,
   toCompositeOp,
 } from "./canvas";
 import { drawWithColorOps } from "./colorOps";
@@ -42,8 +41,9 @@ export function renderLook(
   const h = Math.round(w / aspect);
 
   const out = createCanvas(w, h);
-  // CPU-backed when we'll read pixels back (RGB shift / no ctx.filter fallback).
-  const ctx = ctx2d(out, look.rgbShift > 0 || (look.ops.length > 0 && !supportsCanvasFilter()));
+  // Always CPU-backed: this is a finished photo that gets reused for previews and
+  // exports, and a GPU canvas can be silently wiped (context loss) → blank photos.
+  const ctx = ctx2d(out, true);
   ctx.imageSmoothingQuality = "high";
   drawWithColorOps(ctx, source, crop, w, h, look.ops);
 

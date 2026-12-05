@@ -49,7 +49,7 @@ export function supportsCanvasFilter(): boolean {
 /** Returns a blurred copy of `src`. Uses ctx.filter when available, otherwise a down/up-sample blur. */
 export function blurredCopy(src: HTMLCanvasElement, radiusPx: number): HTMLCanvasElement {
   const out = createCanvas(src.width, src.height);
-  const ctx = ctx2d(out);
+  const ctx = ctx2d(out, true);
   if (radiusPx < 0.5) {
     ctx.drawImage(src, 0, 0);
     return out;

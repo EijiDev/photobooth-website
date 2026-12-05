@@ -1,15 +1,29 @@
+import { Fragment, type ReactNode } from "react";
 import { Camera, LoaderCircle } from "lucide-react";
 import type { ResolvedLook, Slot } from "../../booth/types";
 import { needsMask, shapePath } from "../../booth/render/shapes";
+import { DIVIDER } from "../../duo/protocol";
 import { useElementSize } from "../../hooks/useElementSize";
 import LookLayers from "./LookLayers";
 import StreamVideo from "./StreamVideo";
 
-interface ViewfinderProps {
+/** One live camera shown in the viewfinder. Two sources = long-distance duo (side by side). */
+export interface ViewfinderSource {
   stream: MediaStream | null;
-  error: string | null;
-  onVideoElement: (el: HTMLVideoElement | null) => void;
   mirror: boolean;
+  /** Receives the <video> used for captures. */
+  onElement?: (el: HTMLVideoElement | null) => void;
+  /** Small name chip (duo only). */
+  tag?: string;
+  /** Shown in this half while its stream is missing. */
+  placeholder?: ReactNode;
+}
+
+interface ViewfinderProps {
+  sources: ViewfinderSource[];
+  /** Your own camera is still starting. */
+  loading: boolean;
+  error: string | null;
   look: ResolvedLook;
   /** The slot being shot — the viewfinder takes its aspect ratio and shape. */
   slot: Slot;
@@ -20,12 +34,17 @@ interface ViewfinderProps {
   maxHeight: string;
 }
 
-/** Live camera with the filter applied in real time, cropped exactly like the final slot. */
+const videoClass = "absolute inset-0 h-full w-full object-cover";
+const mirrored = (m: boolean) => (m ? { transform: "scaleX(-1)" } : undefined);
+
+/**
+ * Live camera(s) with the filter applied in real time, cropped exactly like the
+ * final slot. In duo mode the two cameras sit side by side, matching the photo.
+ */
 export default function Viewfinder({
-  stream,
+  sources,
+  loading,
   error,
-  onVideoElement,
-  mirror,
   look,
   slot,
   countdown,
@@ -35,8 +54,8 @@ export default function Viewfinder({
 }: ViewfinderProps) {
   const [ref, size] = useElementSize<HTMLDivElement>();
   const aspect = slot.w / slot.h;
-  const videoClass = "absolute inset-0 h-full w-full object-cover";
-  const mirrorStyle = mirror ? { transform: "scaleX(-1)" } : undefined;
+  const split = sources.length > 1;
+  const anyStream = sources.some((s) => s.stream);
 
   return (
     <div
@@ -44,22 +63,59 @@ export default function Viewfinder({
       className="relative mx-auto overflow-hidden rounded-[28px] bg-neutral-900 shadow-md transition-all duration-500"
       style={{ aspectRatio: `${aspect}`, width: `min(100%, calc(${maxHeight} * ${aspect}))` }}
     >
-      {stream && (
+      {anyStream && (
         <LookLayers
           look={look}
           width={size.width}
           dateText={dateText}
           animateGrain
-          renderSource={(style, key) => (
-            <StreamVideo
-              key={key}
-              stream={stream}
-              onElement={key === "base" ? onVideoElement : undefined}
-              className={videoClass}
-              style={{ ...style, ...mirrorStyle }}
-            />
-          )}
+          renderSource={(style, key) =>
+            split ? (
+              // The filter/blend style goes on the row so both halves share one look.
+              <div key={key} className="absolute inset-0 flex" style={style}>
+                {sources.map((s, i) => (
+                  <Fragment key={i}>
+                    {i > 0 && <div className="h-full shrink-0 bg-white/90" style={{ width: `${DIVIDER * 100}%` }} />}
+                    <div className="relative h-full flex-1 overflow-hidden bg-neutral-800">
+                      {s.stream && (
+                        <StreamVideo
+                          stream={s.stream}
+                          onElement={key === "base" ? s.onElement : undefined}
+                          className={videoClass}
+                          style={mirrored(s.mirror)}
+                        />
+                      )}
+                    </div>
+                  </Fragment>
+                ))}
+              </div>
+            ) : (
+              <StreamVideo
+                key={key}
+                stream={sources[0].stream}
+                onElement={key === "base" ? sources[0].onElement : undefined}
+                className={videoClass}
+                style={{ ...style, ...mirrored(sources[0].mirror) }}
+              />
+            )
+          }
         />
+      )}
+
+      {/* Duo: name chips + "waiting for friend" placeholders per half */}
+      {split && (
+        <div className="pointer-events-none absolute inset-0 flex">
+          {sources.map((s, i) => (
+            <div key={i} className="relative flex flex-1 items-center justify-center">
+              {!s.stream && s.placeholder}
+              {s.tag && (
+                <span className="absolute bottom-2.5 rounded-full bg-black/45 px-2.5 py-0.5 text-[11px] font-semibold text-white backdrop-blur">
+                  {s.tag}
+                </span>
+              )}
+            </div>
+          ))}
+        </div>
       )}
 
       {/* Dim everything outside heart / arch cut-outs */}
@@ -89,7 +145,7 @@ export default function Viewfinder({
         {label}
       </span>
 
-      {!stream && !error && (
+      {loading && !error && (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-white/80">
           <LoaderCircle className="animate-spin" size={28} />
           <span className="text-sm">Starting camera…</span>
@@ -97,7 +153,7 @@ export default function Viewfinder({
       )}
 
       {error && (
-        <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-center text-white">
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-neutral-900/90 p-6 text-center text-white">
           <div className="flex h-12 w-12 items-center justify-center rounded-full bg-white/10">
             <Camera size={22} />
           </div>
