@@ -49,6 +49,8 @@ import StripEditor from "../booth/StripEditor";
 import EditPanel from "../booth/EditPanel";
 import SavePreview from "../booth/SavePreview";
 import DuoInvite from "../booth/DuoInvite";
+import PassSend from "../booth/PassSend";
+import { cropHalf, halfAspect, type PassMode } from "../../pass/client";
 import type { DuoSession } from "../../duo/useDuoSession";
 import { combineSideBySide, decodeFrame, encodeFrame, grabVideoFrame, type DuoMessage } from "../../duo/protocol";
 
@@ -62,6 +64,12 @@ interface BoothPageProps {
   duo?: DuoSession;
   /** Camera already started while connecting (duo guest). */
   initialStream?: MediaStream | null;
+  /** "Duo, take turns" session. */
+  pass?: PassMode;
+  /** Photos that already exist (reopening a finished take-turns strip). */
+  initialShots?: HTMLCanvasElement[];
+  /** Filter to start with (take turns: the first person's pick). */
+  initialLook?: { filterId: string; intensity: number };
 }
 
 /** Countdown options in seconds. 0 = no timer: every tap captures instantly. */
@@ -88,7 +96,21 @@ const uid = () =>
  *  - shoot: live viewfinder with filter, countdown + flash, per-photo retake
  *  - edit:  composed strip preview, filter/theme/stickers/text, download & share
  */
-export default function BoothPage({ dark, onToggleDark, config, onBack, onHome, duo, initialStream }: BoothPageProps) {
+export default function BoothPage({
+  dark,
+  onToggleDark,
+  config,
+  onBack,
+  onHome,
+  duo,
+  initialStream,
+  pass,
+  initialShots,
+  initialLook,
+}: BoothPageProps) {
+  const isFirst = pass?.role === "first";
+  const isSecond = pass?.role === "second";
+  const isDone = pass?.role === "done";
   const isHost = duo?.role === "host";
   const isGuest = duo?.role === "guest";
   const connected = duo?.status === "connected";
@@ -101,7 +123,7 @@ export default function BoothPage({ dark, onToggleDark, config, onBack, onHome, 
   const [sessionDate] = useState(() => new Date());
   const dateText = formatDateStamp(sessionDate);
 
-  const [phase, setPhase] = useState<"shoot" | "edit">(() => duo?.hello?.phase ?? "shoot");
+  const [phase, setPhase] = useState<"shoot" | "edit">(() => duo?.hello?.phase ?? (isDone ? "edit" : "shoot"));
   const [facing, setFacing] = useState<Facing>("user");
   const [timer, setTimerState] = useState(loadTimer);
   const setTimer = (t: number) => {
@@ -118,8 +140,8 @@ export default function BoothPage({ dark, onToggleDark, config, onBack, onHome, 
     frameId: frame.id,
     count,
     themeId: frame.lockedTheme ?? config.themeId,
-    filterId: duo?.hello?.filterId ?? DEFAULT_FILTER_ID,
-    intensity: duo?.hello?.intensity ?? 1,
+    filterId: duo?.hello?.filterId ?? initialLook?.filterId ?? DEFAULT_FILTER_ID,
+    intensity: duo?.hello?.intensity ?? initialLook?.intensity ?? 1,
     caption: frame.defaultCaption,
     captionFontId: frame.defaultFont ?? "bold-sans",
     footer: "",
@@ -171,7 +193,26 @@ export default function BoothPage({ dark, onToggleDark, config, onBack, onHome, 
     },
     [duo, captureLocal, layout],
   );
-  const session = useBoothSession(totalShots, isHost ? captureDuo : camera.capture);
+  /* ── take turns, person B: join the friend's saved half with my live capture ── */
+  const myHalves = useRef(new Map<number, HTMLCanvasElement>());
+  const partner = pass?.role === "second" ? pass.partner : null;
+  const captureSecond = useCallback(
+    (index: number) => {
+      const mine = captureLocal();
+      if (!mine || !partner?.[index]) return null;
+      myHalves.current.set(index, mine);
+      const slot = layout.slots[index];
+      return combineSideBySide(partner[index], mine, slot.w / slot.h);
+    },
+    [captureLocal, partner, layout],
+  );
+  const partnerUrls = useMemo(() => partner?.map((c) => c.toDataURL("image/jpeg", 0.9)) ?? [], [partner]);
+
+  const session = useBoothSession(
+    totalShots,
+    isHost ? captureDuo : isSecond ? captureSecond : camera.capture,
+    initialShots,
+  );
   const filter = getFilter(design.filterId);
   const look = useMemo(
     () => resolveLook(getFilter(design.filterId), design.intensity),
@@ -272,6 +313,7 @@ export default function BoothPage({ dark, onToggleDark, config, onBack, onHome, 
   }, [phase]);
 
   const retakeFromEdit = (i: number) => {
+    if (isDone) return setToast("This strip is finished — you can still decorate and save it.");
     if (isGuest) {
       duo.send({ type: "retake", index: i });
       return;
@@ -282,7 +324,7 @@ export default function BoothPage({ dark, onToggleDark, config, onBack, onHome, 
   };
 
   const leave = (go: () => void) => {
-    if (!session.shots.some(Boolean) || window.confirm("Leave the booth? Your photos will be lost.")) {
+    if (isDone || !session.shots.some(Boolean) || window.confirm("Leave the booth? Your photos will be lost.")) {
       session.cancel();
       go();
     }
@@ -290,6 +332,7 @@ export default function BoothPage({ dark, onToggleDark, config, onBack, onHome, 
 
   const startOver = () => {
     if (isGuest) return setToast("Only the person who sent the invite can start over.");
+    if (isDone) return setToast("This strip is finished — you can still decorate and save it.");
     if (!window.confirm("Start over with new photos?")) return;
     session.reset();
     duo?.send({ type: "reset" });
@@ -297,6 +340,46 @@ export default function BoothPage({ dark, onToggleDark, config, onBack, onHome, 
     setRetakeIndex(null);
     setPhase("shoot");
   };
+
+  /* ── take turns, person B: send my halves once all photos are taken ── */
+  const [passUpload, setPassUpload] = useState<"idle" | "sending" | "sent" | "error">("idle");
+  const [uploadTry, setUploadTry] = useState(0);
+  const sentShots = useRef<unknown>(null);
+  const submitSecond = pass?.role === "second" ? pass.submit : null;
+  useEffect(() => {
+    if (!submitSecond || phase !== "edit" || !allTaken) return;
+    if (sentShots.current === session.shots) return;
+    sentShots.current = session.shots;
+    const halves = layout.slots.map((slot, i) => cropHalf(myHalves.current.get(i)!, slot.w / slot.h));
+    Promise.resolve()
+      .then(() => {
+        setPassUpload("sending");
+        return submitSecond(halves);
+      })
+      .then(() => {
+        setPassUpload("sent");
+        setToast("Sent! Your friend can open the same link to get the finished strip.");
+      })
+      .catch(() => {
+        sentShots.current = null; // allow a retry
+        setPassUpload("error");
+      });
+  }, [submitSecond, phase, allTaken, session.shots, layout, uploadTry]);
+
+  /* ── take turns, person A: my half of each photo, for the send screen ── */
+  const firstHalves = useMemo(() => {
+    if (!isFirst || !allTaken) return null;
+    const canvases = session.shots.map((s, i) => {
+      const slot = layout.slots[i];
+      return cropHalf(s!.canvas, slot.w / slot.h);
+    });
+    return {
+      canvases,
+      urls: canvases.map((c) => c.toDataURL("image/jpeg", 0.85)),
+      aspects: layout.slots.map((slot) => halfAspect(slot.w / slot.h)),
+      key: session.shots.map((s) => s?.id).join("|"),
+    };
+  }, [isFirst, allTaken, session.shots, layout]);
 
   /* ── duo: sync ── */
   const { setLocalStream } = duo ?? {};
@@ -586,8 +669,29 @@ export default function BoothPage({ dark, onToggleDark, config, onBack, onHome, 
       </span>
     ),
   };
+  // Take turns: person A on the left, person B on the right (same as the finished photo).
+  const passMine = { ...mySource, tag: "You" };
+  const passSources = isFirst
+    ? [
+        passMine,
+        {
+          stream: null,
+          mirror: false,
+          tag: "Friend",
+          placeholder: (
+            <span className="flex flex-col items-center gap-1.5 px-3 text-center text-xs text-white/75">
+              <UserRound size={22} />
+              Your friend adds their pose here later
+            </span>
+          ),
+        },
+      ]
+    : isSecond
+      ? [{ stream: null, mirror: false, image: partnerUrls[viewIndex], tag: "Friend" }, passMine]
+      : null;
   // Same order on both phones: host on the left, guest on the right — exactly like the photo.
-  const viewfinderSources = !duo ? [mySource] : isHost ? [mySource, friendSource] : [friendSource, mySource];
+  const viewfinderSources =
+    passSources ?? (!duo ? [mySource] : isHost ? [mySource, friendSource] : [friendSource, mySource]);
 
   const capturing = session.countdown !== null;
   const shutterLabel = duo && !connected
@@ -813,7 +917,9 @@ export default function BoothPage({ dark, onToggleDark, config, onBack, onHome, 
               {/* Shutter with progress ring */}
               <ShutterButton
                 running={session.running && !instant}
-                disabled={(!camera.stream && !allTaken) || (!!duo && !connected)}
+                // Instant mode: dim the shutter while the last photo is still being saved, so a
+                // quick double tap is clearly "wait" rather than silently ignored.
+                disabled={(!camera.stream && !allTaken) || (!!duo && !connected) || (instant && session.running)}
                 progress={totalShots > 1 ? taken / totalShots : 0}
                 label={shutterLabel}
                 onClick={onShutter}
@@ -852,6 +958,16 @@ export default function BoothPage({ dark, onToggleDark, config, onBack, onHome, 
             )}
           </section>
         </main>
+      ) : isFirst && firstHalves ? (
+        /* ───────── TAKE TURNS: person A sends the link ───────── */
+        <PassSend
+          key={firstHalves.key}
+          halves={firstHalves.urls}
+          halfAspects={firstHalves.aspects}
+          onRetake={retakeFromEdit}
+          onCreate={() => pass.create(firstHalves.canvases, { filterId: design.filterId, intensity: design.intensity })}
+          palette={p}
+        />
       ) : (
         /* ───────── EDIT ─────────
            Portrait (phones / tablets): preview on top + bottom sheet with tools.
@@ -894,13 +1010,32 @@ export default function BoothPage({ dark, onToggleDark, config, onBack, onHome, 
             thumbSrc={editThumb}
             dateText={dateText}
             onChangeLayout={() =>
-              isGuest ? setToast("Only the person who sent the invite can change the layout.") : leave(onBack)
+              isGuest || isSecond || isDone
+                ? setToast("The layout was picked by the person who started this strip.")
+                : leave(onBack)
             }
             photos={trayThumbs}
             onRetake={retakeFromEdit}
             onStartOver={startOver}
             palette={p}
             footer={
+              <>
+              {isSecond && passUpload !== "idle" && (
+                <p className="mb-2 flex items-center justify-center gap-1.5 text-xs" style={{ color: p.sub, fontWeight: 600 }}>
+                  {passUpload === "sending" && <LoaderCircle size={13} className="animate-spin" />}
+                  {passUpload === "sent" && <Check size={13} className="text-emerald-600" />}
+                  {passUpload === "sending"
+                    ? "Sending your photos to your friend…"
+                    : passUpload === "sent"
+                      ? "Sent — your friend can open the same link to get this strip"
+                      : "Couldn't send to your friend."}
+                  {passUpload === "error" && (
+                    <button type="button" className="underline" onClick={() => setUploadTry((n) => n + 1)}>
+                      Try again
+                    </button>
+                  )}
+                </p>
+              )}
               <div className="flex gap-2">
                 <button
                   type="button"
@@ -924,6 +1059,7 @@ export default function BoothPage({ dark, onToggleDark, config, onBack, onHome, 
                   <span className="hidden min-[360px]:inline">Share</span>
                 </button>
               </div>
+              </>
             }
           />
         </main>

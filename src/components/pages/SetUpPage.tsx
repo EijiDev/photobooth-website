@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode } from "react";
-import { ArrowLeft, Camera, Check, ChevronRight, HeartHandshake } from "lucide-react";
+import { ArrowLeft, Camera, Check, ChevronRight, HeartHandshake, Send } from "lucide-react";
 import NavBar from "../layout/NavBar";
 import type { BoothConfig } from "../../booth/types";
 import { FRAMES, getFrame, normalizeCount } from "../../booth/config/frames";
@@ -27,7 +27,8 @@ export default function SetupPage({
   const [frameId, setFrameId] = useState(initial.frameId);
   const [count, setCount] = useState(initial.count);
   const [themeId, setThemeId] = useState(initial.themeId);
-  const [duo, setDuo] = useState(!!initial.duo);
+  type Mode = "solo" | "live" | "pass";
+  const [mode, setMode] = useState<Mode>(initial.duo ? "live" : initial.pass ? "pass" : "solo");
 
   const frame = getFrame(frameId);
   const shots = normalizeCount(frame, count);
@@ -72,28 +73,34 @@ export default function SetupPage({
 
         {/* Step 1 — Who's in the photo */}
         <Step n={1} title="How are you shooting?" palette={p}>
-          <div className="grid gap-3 sm:grid-cols-2">
-            {[
+          <div className="grid gap-3 sm:grid-cols-3">
+            {([
               {
-                value: false,
+                value: "solo",
                 icon: Camera,
                 title: "Solo or same room",
                 desc: "Everyone poses in front of this phone or laptop.",
               },
               {
-                value: true,
+                value: "live",
                 icon: HeartHandshake,
-                title: "Long-distance duo",
-                desc: "Send a link to a friend or partner and pose together live from different places. You'll each appear side by side in every photo.",
+                title: "Long-distance duo · live",
+                desc: "Send a link and pose together at the same time from different places, side by side in every photo.",
               },
-            ].map((m) => {
-              const active = duo === m.value;
+              {
+                value: "pass",
+                icon: Send,
+                title: "Long-distance duo · take turns",
+                desc: "Take your half now, send a link, and your friend adds their poses next to yours whenever they're free.",
+              },
+            ] as const).map((m) => {
+              const active = mode === m.value;
               const Icon = m.icon;
               return (
                 <button
                   key={m.title}
                   type="button"
-                  onClick={() => setDuo(m.value)}
+                  onClick={() => setMode(m.value)}
                   className="relative flex items-start gap-3 rounded-3xl border p-4 text-left transition-all duration-300 active:scale-[0.98]"
                   style={{ backgroundColor: p.panel, borderColor: active ? p.accent : p.border }}
                   aria-pressed={active}
@@ -216,14 +223,16 @@ export default function SetupPage({
                 {frame.name}
               </p>
               <p className="truncate">
-                {duo ? "Live duo · " : ""}
+                {mode === "live" ? "Live duo · " : mode === "pass" ? "Take turns · " : ""}
                 {shots} photo{shots > 1 ? "s" : ""} · {getTheme(effectiveTheme).name}
               </p>
             </div>
           </div>
           <button
             type="button"
-            onClick={() => onOpenCamera({ frameId, count: shots, themeId: effectiveTheme, duo })}
+            onClick={() =>
+              onOpenCamera({ frameId, count: shots, themeId: effectiveTheme, duo: mode === "live", pass: mode === "pass" })
+            }
             className="flex shrink-0 items-center gap-2 rounded-full bg-red-600 px-6 py-3 text-sm font-bold text-white shadow-md transition-all hover:bg-red-700 active:scale-95"
           >
             Open Camera <ChevronRight size={16} strokeWidth={2.5} />

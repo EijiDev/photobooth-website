@@ -10,6 +10,8 @@ import StreamVideo from "./StreamVideo";
 /** One live camera shown in the viewfinder. Two sources = long-distance duo (side by side). */
 export interface ViewfinderSource {
   stream: MediaStream | null;
+  /** A still photo instead of a live camera (take-turns duo: the friend's saved pose). */
+  image?: string;
   mirror: boolean;
   /** Receives the <video> used for captures. */
   onElement?: (el: HTMLVideoElement | null) => void;
@@ -58,7 +60,7 @@ export default function Viewfinder({
   const [ref, size] = useElementSize<HTMLDivElement>();
   const aspect = slot.w / slot.h;
   const split = sources.length > 1;
-  const anyStream = sources.some((s) => s.stream);
+  const anyStream = sources.some((s) => s.stream || s.image);
 
   return (
     <div
@@ -81,14 +83,16 @@ export default function Viewfinder({
                   <Fragment key={i}>
                     {i > 0 && <div className="h-full shrink-0 bg-white/90" style={{ width: `${DIVIDER * 100}%` }} />}
                     <div className="relative h-full flex-1 overflow-hidden bg-neutral-800">
-                      {s.stream && (
+                      {s.stream ? (
                         <StreamVideo
                           stream={s.stream}
                           onElement={key === "base" ? s.onElement : undefined}
                           className={videoClass}
                           style={mirrored(s.mirror)}
                         />
-                      )}
+                      ) : s.image ? (
+                        <img src={s.image} alt="" draggable={false} className={videoClass} />
+                      ) : null}
                     </div>
                   </Fragment>
                 ))}
@@ -111,7 +115,7 @@ export default function Viewfinder({
         <div className="pointer-events-none absolute inset-0 flex">
           {sources.map((s, i) => (
             <div key={i} className="relative flex flex-1 items-center justify-center">
-              {!s.stream && s.placeholder}
+              {!s.stream && !s.image && s.placeholder}
               {s.tag && (
                 <span className="absolute bottom-2.5 rounded-full bg-black/45 px-2.5 py-0.5 text-[11px] font-semibold text-white backdrop-blur">
                   {s.tag}

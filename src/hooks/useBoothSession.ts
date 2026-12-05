@@ -14,8 +14,11 @@ export type ShootResult = "complete" | "partial" | "cancelled" | "camera-not-rea
  */
 type Capture = (index: number) => HTMLCanvasElement | null | Promise<HTMLCanvasElement | null>;
 
-export function useBoothSession(totalShots: number, capture: Capture) {
-  const [shots, setShots] = useState<(RawShot | null)[]>(() => Array(totalShots).fill(null));
+export function useBoothSession(totalShots: number, capture: Capture, initial?: HTMLCanvasElement[]) {
+  // `initial`: photos that already exist (a finished take-turns strip being reopened).
+  const [shots, setShots] = useState<(RawShot | null)[]>(() =>
+    Array.from({ length: totalShots }, (_, i) => (initial?.[i] ? { id: uid(), canvas: initial[i] } : null)),
+  );
   const [countdown, setCountdown] = useState<number | null>(null);
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   const [flashKey, setFlashKey] = useState(0);

@@ -4,7 +4,7 @@ export const features = [
   {
     icon: Camera,
     title: "Browser Based",
-    description: "No apps, no uploads. Everything runs privately on your device."
+    description: "No apps or sign-ups. Photos stay on your device — take-turns duo strips are stored privately for 7 days, then deleted."
   },
   {
     icon: Sparkles,
