@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { HeartHandshake, LoaderCircle } from "lucide-react";
 import { cameraConstraints } from "../../hooks/useCamera";
 import type { BoothConfig } from "../../booth/types";
@@ -11,6 +11,55 @@ interface CommonProps {
   dark: boolean;
   onToggleDark: () => void;
   onHome: () => void;
+}
+
+/** Show help + retry if joining takes longer than this. */
+const JOIN_TIMEOUT_MS = 20_000;
+
+type Palette = ReturnType<typeof boothPalette>;
+
+function Status({ p, children }: { p: Palette; children: ReactNode }) {
+  return (
+    <p className="flex items-center gap-2 text-sm" style={{ color: p.sub, fontWeight: 600 }}>
+      <LoaderCircle size={16} className="shrink-0 animate-spin text-red-600" />
+      {children}
+    </p>
+  );
+}
+
+function Notice({ p, children }: { p: Palette; children: ReactNode }) {
+  return (
+    <p
+      className="rounded-2xl border px-4 py-3 text-left text-sm leading-relaxed"
+      style={{ borderColor: p.border, backgroundColor: p.panel }}
+      role="status"
+    >
+      {children}
+    </p>
+  );
+}
+
+function Actions({ p, onHome }: { p: Palette; onHome: () => void }) {
+  return (
+    <div className="flex gap-2">
+      <button
+        type="button"
+        onClick={() => window.location.reload()}
+        className="rounded-full bg-red-600 px-6 py-3 text-sm text-white transition-colors hover:bg-red-700"
+        style={{ fontWeight: 700 }}
+      >
+        Try again
+      </button>
+      <button
+        type="button"
+        onClick={onHome}
+        className="rounded-full border px-6 py-3 text-sm"
+        style={{ borderColor: p.border, fontWeight: 600 }}
+      >
+        Go to homepage
+      </button>
+    </div>
+  );
 }
 
 /** Host side: the normal booth plus a live connection waiting for the friend. */
@@ -52,6 +101,16 @@ export function JoinPage({ code, dark, onToggleDark, onHome }: CommonProps & { c
     if (warm?.stream) setLocalStream(warm.stream);
   }, [warm, setLocalStream]);
 
+  // Soft timeout: after 20s show help + retry, but keep trying in the background
+  // (if it connects at second 25 the guest still joins automatically).
+  const [slow, setSlow] = useState(false);
+  const joined = !!duo.hello;
+  useEffect(() => {
+    if (joined) return;
+    const t = setTimeout(() => setSlow(true), JOIN_TIMEOUT_MS);
+    return () => clearTimeout(t);
+  }, [joined]);
+
   // Once the host sends their setup (and the camera is ready), drop the guest into the same booth.
   if (duo.hello && warm) {
     return (
@@ -92,33 +151,24 @@ export function JoinPage({ code, dark, onToggleDark, onHome }: CommonProps & { c
 
         {failed ? (
           <>
-            <p className="rounded-2xl border px-4 py-3 text-sm" style={{ borderColor: p.border, backgroundColor: p.panel }}>
-              {duo.error ?? "Couldn't connect to your friend."}
-            </p>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => window.location.reload()}
-                className="rounded-full bg-red-600 px-6 py-3 text-sm text-white transition-colors hover:bg-red-700"
-                style={{ fontWeight: 700 }}
-              >
-                Try again
-              </button>
-              <button
-                type="button"
-                onClick={onHome}
-                className="rounded-full border px-6 py-3 text-sm"
-                style={{ borderColor: p.border, fontWeight: 600 }}
-              >
-                Go to homepage
-              </button>
-            </div>
+            <Notice p={p}>{duo.error ?? "Couldn't connect to your friend."}</Notice>
+            <Actions p={p} onHome={onHome} />
+          </>
+        ) : joined ? (
+          // Connected — only waiting for this phone's camera permission.
+          <Status p={p}>Almost there — tap “Allow” so your friend can see you.</Status>
+        ) : slow ? (
+          <>
+            <Status p={p}>Still trying to connect…</Status>
+            <Notice p={p}>
+              <b>This is taking longer than usual.</b> Make sure your friend still has the booth open — the link stops
+              working if they close or refresh it. If it keeps failing, ask them for a new link, or switch to another
+              Wi-Fi or mobile data.
+            </Notice>
+            <Actions p={p} onHome={onHome} />
           </>
         ) : (
-          <p className="flex items-center gap-2 text-sm" style={{ color: p.sub, fontWeight: 600 }}>
-            <LoaderCircle size={16} className="animate-spin text-red-600" />
-            Connecting to your friend…
-          </p>
+          <Status p={p}>Connecting to your friend…</Status>
         )}
 
         <p className="text-xs" style={{ color: p.sub }}>
