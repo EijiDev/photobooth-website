@@ -1,10 +1,12 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import HeroPage from "./components/pages/HeroPage";
 import Features from "./components/pages/Features";
 import HowItWorks from "./components/pages/Instruction";
 import SetupPage from "./components/pages/SetUpPage";
 import BoothPage from "./components/pages/BoothPage";
-import { DuoHostBooth, JoinPage } from "./components/pages/DuoPages";
+// Duo mode (live video library) is only downloaded when someone uses it.
+const DuoHostBooth = lazy(() => import("./components/pages/DuoPages").then((m) => ({ default: m.DuoHostBooth })));
+const JoinPage = lazy(() => import("./components/pages/DuoPages").then((m) => ({ default: m.JoinPage })));
 import { clearJoinFromUrl, joinCodeFromUrl } from "./duo/protocol";
 import Footer from "./components/layout/Footer";
 import type { BoothConfig } from "./booth/types";
@@ -53,11 +55,16 @@ function App() {
   }
 
   if (page === "join" && joinCode) {
-    return <JoinPage code={joinCode} dark={dark} onToggleDark={toggleDark} onHome={() => go("home")} />;
+    return (
+      <Suspense fallback={null}>
+        <JoinPage code={joinCode} dark={dark} onToggleDark={toggleDark} onHome={() => go("home")} />
+      </Suspense>
+    );
   }
 
   if (page === "booth" && boothConfig.duo) {
     return (
+      <Suspense fallback={null}>
       <DuoHostBooth
         key={`duo-${boothConfig.frameId}-${boothConfig.count}-${boothConfig.themeId}`}
         dark={dark}
@@ -66,6 +73,7 @@ function App() {
         onBack={() => go("setup")}
         onHome={() => go("home")}
       />
+      </Suspense>
     );
   }
 

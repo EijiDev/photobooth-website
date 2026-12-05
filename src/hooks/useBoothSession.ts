@@ -46,8 +46,9 @@ export function useBoothSession(totalShots: number, capture: Capture) {
         }
         if (!alive()) return "cancelled";
         setCountdown(null);
+        setFlashKey((k) => k + 1); // flash now — duo capture may still be waiting for the friend's photo
 
-        const canvas = await capture(index); // duo mode waits for the friend's photo
+        const canvas = await capture(index);
         if (!canvas) {
           setActiveIndex(null);
           return "camera-not-ready";
@@ -56,7 +57,6 @@ export function useBoothSession(totalShots: number, capture: Capture) {
         next[index] = { id: uid(), canvas };
         shotsRef.current = next;
         setShots(next);
-        setFlashKey((k) => k + 1);
         // Let the flash play (+ a beat to re-pose in countdown mode). Short in instant mode.
         await sleep(seconds === 0 ? 250 : 650);
       }

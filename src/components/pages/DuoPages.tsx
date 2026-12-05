@@ -1,4 +1,6 @@
+import { useEffect, useState } from "react";
 import { HeartHandshake, LoaderCircle } from "lucide-react";
+import { cameraConstraints } from "../../hooks/useCamera";
 import type { BoothConfig } from "../../booth/types";
 import { boothPalette } from "../../booth/ui";
 import { useDuoSession } from "../../duo/useDuoSession";
@@ -22,8 +24,36 @@ export function JoinPage({ code, dark, onToggleDark, onHome }: CommonProps & { c
   const duo = useDuoSession("guest", code);
   const p = boothPalette(dark);
 
-  // Once the host sends their setup, drop the guest into the same booth.
-  if (duo.hello) {
+  // Start the camera right away (permission prompt + warm-up) while connecting,
+  // instead of after — saves seconds before you see each other.
+  const [warm, setWarm] = useState<{ stream: MediaStream | null } | null>(null);
+  useEffect(() => {
+    let alive = true;
+    let stream: MediaStream | null = null;
+    const request = navigator.mediaDevices?.getUserMedia
+      ? navigator.mediaDevices.getUserMedia(cameraConstraints("user"))
+      : Promise.reject(new Error("no camera"));
+    request
+      .then((s) => {
+        if (!alive) return s.getTracks().forEach((t) => t.stop());
+        stream = s;
+        setWarm({ stream: s });
+      })
+      .catch(() => alive && setWarm({ stream: null })); // the booth shows the camera error
+    return () => {
+      alive = false;
+      stream?.getTracks().forEach((t) => t.stop());
+    };
+  }, []);
+
+  // Start the video call as soon as the camera is ready (in parallel with the booth loading).
+  const { setLocalStream } = duo;
+  useEffect(() => {
+    if (warm?.stream) setLocalStream(warm.stream);
+  }, [warm, setLocalStream]);
+
+  // Once the host sends their setup (and the camera is ready), drop the guest into the same booth.
+  if (duo.hello && warm) {
     return (
       <BoothPage
         dark={dark}
@@ -32,6 +62,7 @@ export function JoinPage({ code, dark, onToggleDark, onHome }: CommonProps & { c
         onBack={onHome}
         onHome={onHome}
         duo={duo}
+        initialStream={warm.stream}
       />
     );
   }

@@ -77,14 +77,14 @@ export function clearJoinFromUrl() {
 /* ───────────── frames over the wire ───────────── */
 
 /** Compresses a capture to JPEG bytes for sending (keeps it small but sharp). */
-export async function encodeFrame(canvas: HTMLCanvasElement, maxWidth = 1600): Promise<ArrayBuffer> {
+export async function encodeFrame(canvas: HTMLCanvasElement, maxWidth = 1600, quality = 0.85): Promise<ArrayBuffer> {
   let src = canvas;
   if (canvas.width > maxWidth) {
     src = createCanvas(maxWidth, (canvas.height * maxWidth) / canvas.width);
     ctx2d(src).drawImage(canvas, 0, 0, src.width, src.height);
   }
   const blob = await new Promise<Blob>((resolve, reject) =>
-    src.toBlob((b) => (b ? resolve(b) : reject(new Error("encode failed"))), "image/jpeg", 0.9),
+    src.toBlob((b) => (b ? resolve(b) : reject(new Error("encode failed"))), "image/jpeg", quality),
   );
   return blob.arrayBuffer();
 }

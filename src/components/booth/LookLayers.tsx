@@ -17,6 +17,8 @@ interface LookLayersProps {
   renderSource: (style: CSSProperties, key: string) => ReactNode;
   /** Animate the grain (live camera only). */
   animateGrain?: boolean;
+  /** Skip bloom/soft-focus copies (they duplicate every video — heavy on phones). */
+  skipBlur?: boolean;
 }
 
 const layer = "absolute inset-0 pointer-events-none";
@@ -31,6 +33,7 @@ export default function LookLayers({
   dateText,
   renderSource,
   animateGrain,
+  skipBlur,
 }: LookLayersProps) {
   const svgId = `rgb${useId().replace(/[^a-zA-Z0-9]/g, "")}`;
   const shift = look.rgbShift * width;
@@ -44,7 +47,7 @@ export default function LookLayers({
       </div>
 
       {/* Bloom / soft-focus copies */}
-      {look.blurLayers.map((l, i) =>
+      {!skipBlur && look.blurLayers.map((l, i) =>
         renderSource(
           {
             filter: `${baseFilter} blur(${(l.radius * width).toFixed(2)}px)`,

@@ -60,6 +60,8 @@ interface BoothPageProps {
   onHome: () => void;
   /** Long-distance duo session (host or guest). */
   duo?: DuoSession;
+  /** Camera already started while connecting (duo guest). */
+  initialStream?: MediaStream | null;
 }
 
 /** Countdown options in seconds. 0 = no timer: every tap captures instantly. */
@@ -86,7 +88,7 @@ const uid = () =>
  *  - shoot: live viewfinder with filter, countdown + flash, per-photo retake
  *  - edit:  composed strip preview, filter/theme/stickers/text, download & share
  */
-export default function BoothPage({ dark, onToggleDark, config, onBack, onHome, duo }: BoothPageProps) {
+export default function BoothPage({ dark, onToggleDark, config, onBack, onHome, duo, initialStream }: BoothPageProps) {
   const isHost = duo?.role === "host";
   const isGuest = duo?.role === "guest";
   const connected = duo?.status === "connected";
@@ -136,7 +138,7 @@ export default function BoothPage({ dark, onToggleDark, config, onBack, onHome, 
   const [ios] = useState(isIOSDevice);
 
   // Duo keeps the camera on while editing too, so the live call never drops.
-  const camera = useCamera(phase === "shoot" || !!duo, facing);
+  const camera = useCamera(phase === "shoot" || !!duo, facing, initialStream);
 
   /* ── long-distance duo ── */
   const duoSend = duo?.send;
@@ -362,7 +364,7 @@ export default function BoothPage({ dark, onToggleDark, config, onBack, onHome, 
             const mine = captureLocal();
             flashShot();
             if (mine)
-              encodeFrame(mine)
+              encodeFrame(mine, 1000)
                 .then((data) => duoSend?.({ type: "frame", id: msg.id, data }))
                 .catch(() => {});
             break;
@@ -703,6 +705,7 @@ export default function BoothPage({ dark, onToggleDark, config, onBack, onHome, 
               label={`${retakeIndex !== null ? `Retaking photo ${retakeIndex + 1}` : `Photo ${viewIndex + 1} of ${totalShots}`}${connected ? " · Live duo" : ""}`}
               dateText={dateText}
               maxHeight="var(--shoot-max)"
+              badge={duo?.net && <NetBadge net={duo.net} />}
             />
             {isHost && !connected && <DuoInvite duo={duo} palette={p} />}
             {isGuest && duo.status !== "connected" && (
@@ -952,6 +955,25 @@ export default function BoothPage({ dark, onToggleDark, config, onBack, onHome, 
 }
 
 /* ───────────────────────── small pieces ───────────────────────── */
+
+/** Duo connection quality: direct = phone-to-phone (fast), relayed = through a server (slower). */
+function NetBadge({ net }: { net: NonNullable<DuoSession["net"]> }) {
+  const slow = net.relayed || (net.rttMs ?? 0) > 250;
+  return (
+    <span
+      className="flex items-center gap-1.5 rounded-full bg-black/45 px-2.5 py-1 text-[11px] font-semibold text-white backdrop-blur"
+      title={
+        net.relayed
+          ? "Your devices couldn't connect directly, so video goes through a relay server (slower)."
+          : "Your devices are connected directly."
+      }
+    >
+      <span className={`h-2 w-2 rounded-full ${slow ? "bg-amber-400" : "bg-emerald-400"}`} />
+      {net.relayed ? "Relayed" : "Direct"}
+      {net.rttMs != null && <span className="opacity-75">{net.rttMs} ms</span>}
+    </span>
+  );
+}
 
 function StepPill({
   n,

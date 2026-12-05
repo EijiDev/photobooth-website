@@ -32,6 +32,8 @@ interface ViewfinderProps {
   dateText: string;
   /** CSS length limiting the height (e.g. "var(--preview-max)"). */
   maxHeight: string;
+  /** Extra chip in the top-right corner (duo connection quality). */
+  badge?: ReactNode;
 }
 
 const videoClass = "absolute inset-0 h-full w-full object-cover";
@@ -51,6 +53,7 @@ export default function Viewfinder({
   label,
   dateText,
   maxHeight,
+  badge,
 }: ViewfinderProps) {
   const [ref, size] = useElementSize<HTMLDivElement>();
   const aspect = slot.w / slot.h;
@@ -69,6 +72,7 @@ export default function Viewfinder({
           width={size.width}
           dateText={dateText}
           animateGrain
+          skipBlur={split}
           renderSource={(style, key) =>
             split ? (
               // The filter/blend style goes on the row so both halves share one look.
@@ -144,6 +148,7 @@ export default function Viewfinder({
       <span className="absolute left-3 top-3 rounded-full bg-black/40 px-3 py-1 text-xs font-semibold text-white backdrop-blur">
         {label}
       </span>
+      {badge && <div className="absolute right-3 top-3">{badge}</div>}
 
       {loading && !error && (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-white/80">

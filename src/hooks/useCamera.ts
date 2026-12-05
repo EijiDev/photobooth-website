@@ -17,6 +17,19 @@ function cameraErrorMessage(err: unknown): string {
   return "Couldn't start the camera. Please reload and try again.";
 }
 
+/** Camera request used everywhere (4:3 = full sensor = widest view). */
+export function cameraConstraints(facing: Facing): MediaStreamConstraints {
+  return {
+    video: {
+      facingMode: facing,
+      width: { ideal: 1600 },
+      height: { ideal: 1200 },
+      aspectRatio: { ideal: 4 / 3 },
+    },
+    audio: false,
+  };
+}
+
 /** Use the widest zoom the camera allows (some phones default to a tighter crop). */
 function zoomOut(stream: MediaStream) {
   const track = stream.getVideoTracks()[0];
@@ -33,7 +46,9 @@ function zoomOut(stream: MediaStream) {
  * false or the component unmounts. Safe under React StrictMode: a stream that
  * arrives after cleanup is stopped right away, so the camera light doesn't stay on.
  */
-export function useCamera(active: boolean, facing: Facing) {
+export function useCamera(active: boolean, facing: Facing, initial?: MediaStream | null) {
+  // A stream that was already started (duo guest: opened while connecting) is used once.
+  const initialRef = useRef(initial ?? null);
   const [stream, setStream] = useState<MediaStream | null>(null);
   const [error, setError] = useState<string | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -43,19 +58,14 @@ export function useCamera(active: boolean, facing: Facing) {
     let cancelled = false;
     let current: MediaStream | null = null;
 
-    const request = navigator.mediaDevices?.getUserMedia
-      ? navigator.mediaDevices.getUserMedia({
-          // 4:3 is the sensor's native shape: 16:9 modes crop it and look "zoomed in",
-          // especially on phone front cameras.
-          video: {
-            facingMode: facing,
-            width: { ideal: 1600 },
-            height: { ideal: 1200 },
-            aspectRatio: { ideal: 4 / 3 },
-          },
-          audio: false,
-        })
-      : Promise.reject(new Error("getUserMedia unavailable"));
+    const warm = initialRef.current;
+    initialRef.current = null;
+    const request =
+      warm?.active && facing === "user"
+        ? Promise.resolve(warm)
+        : navigator.mediaDevices?.getUserMedia
+          ? navigator.mediaDevices.getUserMedia(cameraConstraints(facing))
+          : Promise.reject(new Error("getUserMedia unavailable"));
 
     request
       .then((s) => {

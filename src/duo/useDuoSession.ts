@@ -27,6 +27,54 @@ export interface DuoHello {
   retakeIndex: number | null;
 }
 
+/** Live connection quality, measured from WebRTC stats. */
+export interface DuoNet {
+  /** True when video goes through a relay server instead of phone-to-phone (slower). */
+  relayed: boolean;
+  /** Round-trip delay in ms (null until measured). */
+  rttMs: number | null;
+}
+
+/**
+ * The live preview doesn't need full camera resolution (photos are captured
+ * locally at full quality). Sending ~540p at 24fps keeps the call smooth and
+ * light on phones and slow networks.
+ */
+function tunePreviewVideo(pc: RTCPeerConnection | undefined) {
+  pc?.getSenders().forEach((sender) => {
+    const track = sender.track;
+    if (!track || track.kind !== "video") return;
+    const { width = 1280, height = 720 } = track.getSettings();
+    const params = sender.getParameters();
+    if (!params.encodings?.length) return;
+    params.encodings[0].scaleResolutionDownBy = Math.max(1, Math.min(width, height) / 540);
+    params.encodings[0].maxFramerate = 24;
+    params.encodings[0].maxBitrate = 1_000_000;
+    sender.setParameters(params).catch(() => {});
+  });
+}
+
+/** Reads the active candidate pair: direct (host/srflx) vs relay, and the round-trip time. */
+async function readNet(pc: RTCPeerConnection): Promise<DuoNet | null> {
+  const stats = await pc.getStats();
+  let pairId: string | undefined;
+  stats.forEach((r) => {
+    if (r.type === "transport" && r.selectedCandidatePairId) pairId = r.selectedCandidatePairId;
+  });
+  let pair: RTCIceCandidatePairStats | undefined;
+  stats.forEach((r) => {
+    if (r.type !== "candidate-pair") return;
+    if ((pairId && r.id === pairId) || (!pairId && r.nominated && r.state === "succeeded")) pair = r;
+  });
+  if (!pair) return null;
+  const local = stats.get(pair.localCandidateId) as { candidateType?: string } | undefined;
+  const remote = stats.get(pair.remoteCandidateId) as { candidateType?: string } | undefined;
+  return {
+    relayed: local?.candidateType === "relay" || remote?.candidateType === "relay",
+    rttMs: pair.currentRoundTripTime != null ? Math.round(pair.currentRoundTripTime * 1000) : null,
+  };
+}
+
 export interface DuoSession {
   role: DuoRole;
   code: string;
@@ -37,6 +85,8 @@ export interface DuoSession {
   remoteStream: MediaStream | null;
   /** Whether to mirror the other person's video (they're on a front camera). */
   remoteMirror: boolean;
+  /** Connection quality (direct vs relayed, delay). */
+  net: DuoNet | null;
   /** Guest only: the host's setup, received on connect. */
   hello: DuoHello | null;
   send: (msg: DuoMessage) => boolean;
@@ -77,6 +127,7 @@ export function useDuoSession(role: DuoRole, joinCode?: string): DuoSession {
   const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
   const [remoteMirror, setRemoteMirror] = useState(true);
   const [hello, setHello] = useState<DuoHello | null>(null);
+  const [net, setNet] = useState<DuoNet | null>(null);
 
   const peerRef = useRef<Peer | null>(null);
   const connRef = useRef<DataConnection | null>(null);
@@ -138,7 +189,10 @@ export function useDuoSession(role: DuoRole, joinCode?: string): DuoSession {
   /* ── media call ── */
   const attachCall = useCallback((call: MediaConnection) => {
     callRef.current = call;
-    call.on("stream", (s) => setRemoteStream(s));
+    call.on("stream", (s) => {
+      setRemoteStream(s);
+      tunePreviewVideo(call.peerConnection);
+    });
     call.on("close", () => {
       if (callRef.current === call) callRef.current = null;
       setRemoteStream(null);
@@ -176,7 +230,7 @@ export function useDuoSession(role: DuoRole, joinCode?: string): DuoSession {
         const sender = pc
           .getSenders()
           .find((s) => s.track?.kind === "video" || s.track === null);
-        sender?.replaceTrack(track).catch(() => {});
+        sender?.replaceTrack(track).then(() => tunePreviewVideo(pc)).catch(() => {});
       }
       maybeCall();
     },
@@ -233,6 +287,24 @@ export function useDuoSession(role: DuoRole, joinCode?: string): DuoSession {
     },
     [emit, maybeCall, role],
   );
+
+  /* ── connection quality (every 2s while the video call is up) ── */
+  useEffect(() => {
+    if (!remoteStream) return;
+    const tick = () => {
+      const pc = callRef.current?.peerConnection;
+      if (!pc) return;
+      readNet(pc)
+        .then((n) => n && setNet((prev) => (prev && prev.relayed === n.relayed && prev.rttMs === n.rttMs ? prev : n)))
+        .catch(() => {});
+    };
+    const first = setTimeout(tick, 800);
+    const every = setInterval(tick, 2000);
+    return () => {
+      clearTimeout(first);
+      clearInterval(every);
+    };
+  }, [remoteStream]);
 
   /* ── peer lifecycle ── */
   useEffect(() => {
@@ -317,6 +389,7 @@ export function useDuoSession(role: DuoRole, joinCode?: string): DuoSession {
       error,
       remoteStream,
       remoteMirror,
+      net: remoteStream ? net : null,
       hello,
       send,
       setLocalStream,
@@ -330,6 +403,7 @@ export function useDuoSession(role: DuoRole, joinCode?: string): DuoSession {
       error,
       remoteStream,
       remoteMirror,
+      net,
       hello,
       send,
       setLocalStream,
