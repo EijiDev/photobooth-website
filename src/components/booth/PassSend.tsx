@@ -87,7 +87,7 @@ export default function PassSend({
 
   return (
     <main
-      className="mx-auto grid w-full max-w-5xl flex-1 content-start gap-5 px-4 pb-10 pt-5 [--strip-h:40dvh] sm:px-6 md:grid-cols-[minmax(0,1fr)_minmax(0,420px)] md:content-center md:gap-x-12 md:gap-y-5 md:pt-8 md:[--strip-h:68dvh] md:[grid-template-areas:'strip_intro''strip_card']"
+      className="mx-auto grid w-full min-w-0 max-w-5xl flex-1 grid-cols-[minmax(0,1fr)] content-start gap-5 px-4 pb-10 pt-5 [--strip-h:40dvh] sm:px-6 md:grid-cols-[minmax(0,1fr)_minmax(0,420px)] md:content-center md:gap-x-12 md:gap-y-5 md:pt-8 md:[--strip-h:68dvh] md:[grid-template-areas:'strip_intro''strip_card']"
     >
       {/* Title */}
       <header className="text-center md:self-end md:text-left md:[grid-area:intro]">
@@ -141,14 +141,14 @@ export default function PassSend({
       </div>
 
       {/* Actions */}
-      <section className="w-full md:self-start md:[grid-area:card]">
+      <section className="w-full min-w-0 md:self-start md:[grid-area:card]">
         {state.kind === "ready" ? (
           <div className="rounded-2xl border p-4 sm:p-5" style={{ borderColor: p.border, backgroundColor: p.panel }}>
             <p className="mb-2 flex items-center gap-1.5 text-sm" style={{ fontWeight: 700, color: p.text }}>
               <Check size={16} className="text-emerald-600" /> Link ready — send it to your friend
             </p>
             <div
-              className="mb-3 truncate rounded-xl border px-3 py-2 text-xs"
+              className="mb-3 min-w-0 truncate rounded-xl border px-3 py-2 text-xs"
               style={{ borderColor: p.border, backgroundColor: p.chip, color: p.sub }}
             >
               {state.link}
