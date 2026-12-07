@@ -19,6 +19,8 @@ export interface ViewfinderSource {
   tag?: string;
   /** Shown in this half while its stream is missing. */
   placeholder?: ReactNode;
+  /** Drawn over this camera (face filter props). */
+  overlay?: ReactNode;
 }
 
 interface ViewfinderProps {
@@ -110,11 +112,15 @@ export default function Viewfinder({
         />
       )}
 
+      {/* Face filter props (single camera) */}
+      {!split && sources[0].stream && sources[0].overlay}
+
       {/* Duo: name chips + "waiting for friend" placeholders per half */}
       {split && (
         <div className="pointer-events-none absolute inset-0 flex">
           {sources.map((s, i) => (
-            <div key={i} className="relative flex flex-1 items-center justify-center">
+            <div key={i} className="relative flex flex-1 items-center justify-center overflow-hidden">
+              {s.stream && s.overlay}
               {!s.stream && !s.image && s.placeholder}
               {s.tag && (
                 <span className="absolute bottom-2.5 rounded-full bg-black/45 px-2.5 py-0.5 text-[11px] font-semibold text-white backdrop-blur">
