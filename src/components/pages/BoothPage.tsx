@@ -46,6 +46,10 @@ import Viewfinder from "../booth/Viewfinder";
 import Logo from "../layout/Logo";
 import { BRAND } from "../../brand";
 import FilterPicker from "../booth/FilterPicker";
+import FacePicker from "../booth/FacePicker";
+import FaceOverlay from "../booth/FaceOverlay";
+import { bakeFaceEffect, getFaceEffect, loadFaceArt, NO_FACE_EFFECT } from "../../booth/face/effects";
+import { detectFaces, faceTrackerReady, loadFaceTracker } from "../../booth/face/tracker";
 import StripEditor from "../booth/StripEditor";
 import EditPanel from "../booth/EditPanel";
 import SavePreview from "../booth/SavePreview";
@@ -174,6 +178,32 @@ export default function BoothPage({
   // Duo keeps the camera on while editing too, so the live call never drops.
   const camera = useCamera(phase === "shoot" || !!duo, facing, initialStream);
 
+  /* ── face fun: props that follow your face (tracked on this device) ── */
+  const [faceFxId, setFaceFxId] = useState(NO_FACE_EFFECT);
+  const [faceStatus, setFaceStatus] = useState<"idle" | "loading" | "ready">("idle");
+  const faceFx = getFaceEffect(faceFxId);
+  const faceOn = faceFx.id !== NO_FACE_EFFECT && faceStatus === "ready";
+  const chooseFace = (id: string) => {
+    setFaceFxId(id);
+    const fx = getFaceEffect(id);
+    if (fx.id === NO_FACE_EFFECT) return;
+    if (!faceTrackerReady()) setFaceStatus("loading");
+    Promise.all([loadFaceTracker(), loadFaceArt(fx)])
+      .then(() => setFaceStatus("ready"))
+      .catch(() => {
+        setFaceStatus("idle");
+        setFaceFxId(NO_FACE_EFFECT);
+        setToast("Face filters couldn't load. Check your internet and try again.");
+      });
+  };
+  /** My camera frame, with the face props drawn in (exactly like the preview). */
+  const { capture: captureRaw, getVideo: getCameraVideo, mirror: cameraMirror } = camera;
+  const captureLocal = useCallback(() => {
+    const c = captureRaw();
+    if (c && faceOn) bakeFaceEffect(c, detectFaces(getCameraVideo()), cameraMirror, faceFx);
+    return c;
+  }, [captureRaw, getCameraVideo, cameraMirror, faceOn, faceFx]);
+
   /* ── long-distance duo ── */
   const duoSend = duo?.send;
   const remoteVideo = useRef<HTMLVideoElement | null>(null);
@@ -181,7 +211,6 @@ export default function BoothPage({
     remoteVideo.current = el;
   }, []);
   const snapSeq = useRef(0);
-  const { capture: captureLocal } = camera;
   /**
    * Host capture: tell the friend to snap, grab my frame, wait for theirs
    * (fallback: their live video), join side by side, and send the result back.
@@ -225,7 +254,7 @@ export default function BoothPage({
 
   const session = useBoothSession(
     totalShots,
-    isHost ? captureDuo : isSecond ? captureSecond : camera.capture,
+    isHost ? captureDuo : isSecond ? captureSecond : captureLocal,
     restored?.shots ?? initialShots,
   );
   const filter = getFilter(design.filterId);
@@ -709,6 +738,9 @@ export default function BoothPage({
     mirror: camera.mirror,
     onElement: camera.attachVideo,
     tag: duo ? "You" : undefined,
+    overlay: faceOn ? (
+      <FaceOverlay effect={faceFx} getVideo={camera.getVideo} mirror={camera.mirror} cssFilter={look.css} />
+    ) : undefined,
   };
   const friendSource = {
     stream: duo?.remoteStream ?? null,
@@ -892,7 +924,9 @@ export default function BoothPage({
             className="md:self-start md:rounded-2xl md:border md:bg-[var(--panel)] md:p-5 md:[grid-area:side]"
             style={{ borderColor: p.border, ["--panel" as string]: p.panel }}
           >
-            <div className="hidden md:block">
+            <PanelTitle title="Face fun" subtitle="Props that follow your face" p={p} />
+            <FacePicker selectedId={faceFxId} onSelect={chooseFace} loading={faceStatus === "loading"} palette={p} />
+            <div className="mt-4 md:mt-6 md:border-t md:pt-5" style={{ borderColor: p.border }}>
               <PanelTitle title="Filters" subtitle="Applied live and baked into every photo" p={p} />
             </div>
             <FilterPicker
